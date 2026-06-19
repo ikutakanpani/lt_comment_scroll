@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LT Comment Scroll — 管理</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <!-- ログイン -->
+  <section id="admin-login" class="app hidden" style="justify-content:center;">
+    <div class="center-card">
+      <h1>管理ログイン</h1>
+      <p>管理パスコードを入力してください。</p>
+      <div class="field">
+        <label for="pass-input">パスコード</label>
+        <input id="pass-input" type="text" autocomplete="off" />
+      </div>
+      <button id="pass-submit" class="btn full">ログイン</button>
+    </div>
+  </section>
+
+  <!-- ダッシュボード -->
+  <section id="admin-dash" class="admin-wrap hidden">
+    <div class="row" style="justify-content:space-between;align-items:center;">
+      <h1 style="margin:0;">LT Comment Scroll 管理</h1>
+      <div class="row" style="gap:8px;">
+        <span id="theme-slot"></span>
+        <button id="logout" class="btn ghost small">ログアウト</button>
+      </div>
+    </div>
+
+    <!-- イベント（LT大会） -->
+    <h2>LT大会（イベント）の作成</h2>
+    <div class="card">
+      <p class="muted" style="margin-top:0;">大会を作成すると、参加者・モニター用のランダム URL が発行されます。管理はこの画面（/admin）で行います。</p>
+      <div class="row">
+        <input id="new-event-title" class="grow" type="text" placeholder="LT大会の名前（例: 社内LT 2026夏）" maxlength="120" />
+        <button id="new-event" class="btn">大会を作成</button>
+      </div>
+    </div>
+
+    <h2>大会一覧</h2>
+    <div class="card" style="padding:0;overflow-x:auto;">
+      <table>
+        <thead>
+          <tr><th>大会名</th><th>部屋</th><th>参加者URL</th><th>操作</th></tr>
+        </thead>
+        <tbody id="events-tbody"></tbody>
+      </table>
+    </div>
+
+    <!-- 選択中イベントの管理 -->
+    <section id="event-detail" class="hidden">
+      <h2 id="ed-title">— 大会の管理 —</h2>
+      <div class="card">
+        <div class="row" style="justify-content:space-between;">
+          <div>
+            <div class="muted">参加者URL（共有用）</div>
+            <div class="linkish" id="ed-part-url"></div>
+          </div>
+          <button id="ed-close" class="btn ghost small">閉じる</button>
+        </div>
+      </div>
+
+      <h3>部屋の作成</h3>
+      <div class="card">
+        <div class="row">
+          <input id="new-title" class="grow" type="text" placeholder="LT の題名（必須）" maxlength="120" />
+          <input id="new-desc" class="grow" type="text" placeholder="説明（任意）" maxlength="500" />
+          <button id="new-room" class="btn">部屋を作成</button>
+        </div>
+      </div>
+
+      <h3>部屋一覧</h3>
+      <div class="card" style="padding:0;overflow-x:auto;">
+        <table>
+          <thead>
+            <tr><th>題名 / 説明</th><th>状態</th><th>コメント</th><th>リンク</th><th>操作</th></tr>
+          </thead>
+          <tbody id="rooms-tbody"></tbody>
+        </table>
+      </div>
+
+      <h3>モデレーション</h3>
+      <div class="card">
+        <div class="row">
+          <select id="mod-room" class="grow"></select>
+          <button id="mod-load" class="btn ghost">コメント読込</button>
+        </div>
+        <div id="mod-list" style="margin-top:14px;"></div>
+      </div>
+
+      <h3>NG ワード（この大会のみ）</h3>
+      <div class="card">
+        <div class="row">
+          <input id="ng-input" class="grow" type="text" placeholder="NG ワードを追加" maxlength="64" />
+          <button id="ng-add" class="btn">追加</button>
+        </div>
+        <div id="ng-list" style="margin-top:14px;"></div>
+      </div>
+    </section>
+  </section>
+
+  <script type="module" src="/js/admin.js"></script>
+</body>
+</html>

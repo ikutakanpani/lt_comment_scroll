@@ -1,0 +1,86 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+const config = require('./config');
+
+// SQLite ファイル格納先を用意
+fs.mkdirSync(path.dirname(config.dbPath), { recursive: true });
+
+const db = new DatabaseSync(config.dbPath);
+
+// 読み書き並行性と外部キー連鎖削除を有効化
+db.exec('PRAGMA journal_mode = WAL;');
+db.exec('PRAGMA foreign_keys = ON;');
+
+// --- 旧スキーマ（events 概念導入前）を検出したら作り直す（開発データのみ・本番運用前提なし）---
+const roomsTable = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='rooms'").get();
+const eventsTable = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='events'").get();
+const legacy = roomsTable && (!eventsTable || !/event_id/.test(roomsTable.sql));
+if (legacy) {
+  console.warn('[migrate] 旧スキーマを検出。events 対応スキーマへ再作成します（既存の開発データは破棄されます）。');
+  db.exec(`
+    DROP TABLE IF EXISTS reactions;
+    DROP TABLE IF EXISTS comments;
+    DROP TABLE IF EXISTS ng_words;
+    DROP TABLE IF EXISTS rooms;
+    DROP TABLE IF EXISTS events;
+  `);
+}
+
+// スキーマ初期化（冪等）。詳細設計 5.1 DDL に対応。
+db.exec(`
+CREATE TABLE IF NOT EXISTS events (
+  id          TEXT PRIMARY KEY,
+  slug        TEXT NOT NULL UNIQUE,       -- 参加者/モニター向けランダム URL の識別子
+  title       TEXT NOT NULL,
+  created_at  INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS rooms (
+  id          TEXT PRIMARY KEY,
+  event_id    TEXT NOT NULL,
+  title       TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  status      TEXT NOT NULL DEFAULT 'open',
+  created_at  INTEGER NOT NULL,
+  sort_order  INTEGER NOT NULL DEFAULT 0,
+  FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_rooms_event ON rooms(event_id, sort_order);
+
+CREATE TABLE IF NOT EXISTS comments (
+  id            TEXT PRIMARY KEY,
+  room_id       TEXT NOT NULL,
+  author_id     TEXT NOT NULL,
+  author_secret TEXT NOT NULL,
+  display_name  TEXT NOT NULL,
+  body          TEXT NOT NULL,
+  status        TEXT NOT NULL DEFAULT 'visible',
+  edited        INTEGER NOT NULL DEFAULT 0,
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL,
+  FOREIGN KEY (room_id) REFERENCES rooms(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_comments_room ON comments(room_id, created_at);
+
+CREATE TABLE IF NOT EXISTS reactions (
+  comment_id TEXT NOT NULL,
+  author_id  TEXT NOT NULL,
+  type       TEXT NOT NULL DEFAULT 'like',
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (comment_id, author_id, type),
+  FOREIGN KEY (comment_id) REFERENCES comments(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS ng_words (
+  event_id   TEXT NOT NULL,
+  word       TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (event_id, word),
+  FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE
+);
+`);
+
+module.exports = db;

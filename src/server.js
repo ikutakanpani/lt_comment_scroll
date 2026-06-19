@@ -1,0 +1,52 @@
+'use strict';
+
+const path = require('node:path');
+const http = require('node:http');
+const express = require('express');
+const { Server } = require('socket.io');
+
+const config = require('./config');
+require('./db'); // スキーマ初期化
+
+const publicRoutes = require('./http/publicRoutes');
+const adminRoutesFactory = require('./http/adminRoutes');
+const registerSocket = require('./realtime/socket');
+
+const app = express();
+app.use(express.json());
+
+const server = http.createServer(app);
+const io = new Server(server);
+
+const publicDir = path.join(__dirname, '..', 'public');
+const sendFile = (name) => (req, res) => res.sendFile(path.join(publicDir, name));
+
+// REST API（admin を先に、公開ルートとのパス衝突を回避）
+app.use('/api/admin', adminRoutesFactory(io));
+app.use('/api', publicRoutes);
+
+// 静的アセット（css / js）。/:slug より先に評価させ、実ファイルを優先。
+// index:false … "/" でディレクトリ index(index.html) を自動配信させず、下の redirect を効かせる。
+app.use(express.static(publicDir, { index: false }));
+
+// 主催者: 固定の管理コンソール（パスコード保護）。/ はここへ誘導。
+app.get('/', (req, res) => res.redirect('/admin'));
+app.get('/admin', sendFile('admin.html'));
+
+// 参加者・モニター: イベントごとのランダム URL 配下
+//   /<slug>/                      参加者（部屋一覧）
+//   /<slug>/room/<roomId>         参加者（チャット直接）
+//   /<slug>/display/<roomId>      モニター表示
+app.get('/:slug/display/:roomId', sendFile('display.html'));
+app.get('/:slug/room/:roomId', sendFile('index.html'));
+app.get('/:slug', sendFile('index.html'));
+
+registerSocket(io);
+
+server.listen(config.port, () => {
+  console.log(`[LT Comment Scroll] listening on http://localhost:${config.port}`);
+  console.log(`  admin console : http://localhost:${config.port}/admin`);
+  if (config.adminPasscode === 'changeme') {
+    console.warn('[WARN] ADMIN_PASSCODE が既定値 "changeme" です。本番では ADMIN_PASSCODE を設定してください。');
+  }
+});

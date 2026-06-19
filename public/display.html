@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LT Comment Scroll — モニター</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div id="root" class="display-root">
+    <div class="display-head">
+      <div id="d-title" class="dt">読み込み中…</div>
+      <span id="d-status" class="badge"></span>
+      <button id="d-gear" class="gear" title="表示調整">⚙</button>
+    </div>
+    <div id="d-feed" class="display-feed"></div>
+  </div>
+
+  <!-- 表示調整パネル -->
+  <div id="panel" class="panel hidden">
+    <h3>表示調整</h3>
+    <div class="pf">
+      <label>文字サイズ <span id="v-font" class="val"></span></label>
+      <input id="c-font" type="range" min="24" max="84" step="2" />
+    </div>
+    <div class="pf">
+      <label>行間 <span id="v-gap" class="val"></span></label>
+      <input id="c-gap" type="range" min="6" max="48" step="2" />
+    </div>
+    <div class="pf">
+      <label>スクロール <span id="v-speed" class="val"></span></label>
+      <input id="c-speed" type="range" min="0" max="3" step="1" />
+    </div>
+    <div class="pf">
+      <label>テーマ</label>
+      <select id="c-theme">
+        <option value="dark">ダーク</option>
+        <option value="light">ライト</option>
+      </select>
+    </div>
+    <button id="panel-close" class="btn ghost small">閉じる</button>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script type="module" src="/js/display.js"></script>
+</body>
+</html>
