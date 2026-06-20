@@ -45,12 +45,38 @@ cp .env.example .env       # ADMIN_PASSCODE を必ず変更
 docker compose up -d --build
 ```
 
-- ホスト公開ポートは `.env` の `PORT`（既定 `3000`）。例: `http://localhost:3000/admin`
+- 前段に **nginx リバースプロキシ**が入り、唯一の公開口になります（`HTTP_PORT`・既定 `8080`）。例: `http://localhost:8080/admin`
+- アプリ本体（`app`）は**ホストに直接公開せず**、内部ネットワークで proxy からのみ到達します。
 - SQLite データは名前付きボリューム `ltcs-data`（コンテナ内 `/app/data`）に**永続化**され、コンテナを作り直しても保持されます。
 - 停止: `docker compose down`（データ保持） ／ データも削除: `docker compose down -v`
 - ログ: `docker compose logs -f` ／ 状態: `docker compose ps`（`healthy` 表示で待受開始）
 
-> コンテナ内の `DB_PATH` は `/app/data/lt_comment.db` に固定されます（`.env` の `DB_PATH` はローカル `npm start` 用）。`PORT` はホスト公開ポートとして使われ、コンテナは常に 3000 を待受します。
+> コンテナ内の `DB_PATH` は `/app/data/lt_comment.db` に固定されます（`.env` の `DB_PATH` はローカル `npm start` 用）。
+
+## リバースプロキシ（前段）
+
+構成は `[client] → (任意: 上流 SSL 終端 nginx) → [compose の proxy(nginx:80)] → [app:3000]`。
+
+- **WebSocket 必須**: コメント投稿は Socket.io（WebSocket）を使います。前段の nginx は `Upgrade`/`Connection` ヘッダを中継する必要があります（同梱の [`docker/nginx/default.conf`](docker/nginx/default.conf) は対応済み）。**上流に独自の SSL nginx を置く場合も、同様に WebSocket 転送設定が必要**です。
+- **信頼するプロキシの登録（`TRUST_PROXY`）**: アプリは登録したプロキシからの `X-Forwarded-For` / `X-Forwarded-Proto` のみを採用します（偽装防止）。
+  - compose 既定は `TRUST_PROXY=true`（app は内部のみ＝proxy からしか到達しないため安全）。
+  - **上流 SSL nginx から app へ直接流す**構成では、`.env` でその nginx の IP/CIDR を登録してください: 例 `TRUST_PROXY=203.0.113.10` または `TRUST_PROXY=172.18.0.0/16`。
+- **レート制限について**: 投稿のレート制限は IP ではなく **`authorId`（端末ごとの Cookie）単位**です。そのため全ユーザーがプロキシの IP に集約されても、互いのレート制限に影響せずコメント投稿は機能します。
+
+上流 SSL nginx 側の最小設定例（抜粋）:
+
+```nginx
+location / {
+    proxy_pass http://<compose_host>:8080;   # compose の proxy へ
+    proxy_http_version 1.1;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Real-IP         $remote_addr;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto https;   # SSL 終端しているため https を明示
+    proxy_set_header Upgrade           $http_upgrade;   # WebSocket
+    proxy_set_header Connection        "upgrade";
+}
+```
 
 ## 使い方の流れ
 

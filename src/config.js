@@ -7,6 +7,19 @@ function intEnv(name, def) {
   return Number.isFinite(v) ? v : def;
 }
 
+// 信頼する前段リバースプロキシの指定（Express `trust proxy` へ渡す）。
+//   未設定/''   → false（プロキシ無し・直アクセス前提）
+//   'true'/'false' → 真偽（true=全プロキシ信頼。app を直接公開しない構成でのみ安全）
+//   数値         → 信頼するホップ数
+//   IP/CIDR の , 区切り → そのアドレスからの X-Forwarded-* のみ信頼（例 "203.0.113.10,172.18.0.0/16"）
+function parseTrustProxy(v) {
+  if (v == null || v === '') return false;
+  if (v === 'true') return true;
+  if (v === 'false') return false;
+  if (/^\d+$/.test(v)) return parseInt(v, 10);
+  return v.split(',').map((s) => s.trim()).filter(Boolean);
+}
+
 const config = {
   port: intEnv('PORT', 3000),
   adminPasscode: process.env.ADMIN_PASSCODE || 'changeme',
@@ -29,6 +42,8 @@ const config = {
   maxNoticeLen: 2000,
   // リクエストボディ上限（過大ペイロードによる DoS 抑止）
   jsonLimit: '32kb',
+  // 信頼する前段リバースプロキシ（X-Forwarded-* を信頼するソース）
+  trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
 };
 
 module.exports = config;
