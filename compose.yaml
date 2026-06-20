@@ -1,0 +1,33 @@
+# LT Comment Scroll — Docker Compose 定義
+# 起動: docker compose up -d   /  停止: docker compose down
+# 設定は同ディレクトリの .env から差し込まれます（任意・無くても既定値で動作）。
+services:
+  app:
+    build: .
+    image: lt-comment-scroll
+    container_name: lt-comment-scroll
+    restart: unless-stopped
+    # ホスト側の公開ポートは PORT（既定 3000）。コンテナは常に 3000 を待受。
+    ports:
+      - "${PORT:-3000}:3000"
+    environment:
+      PORT: 3000
+      # 本番では必ず ADMIN_PASSCODE を .env で変更すること（既定 changeme は警告ログを出します）
+      ADMIN_PASSCODE: ${ADMIN_PASSCODE:-changeme}
+      DB_PATH: /app/data/lt_comment.db
+      NG_WORD_MODE: ${NG_WORD_MODE:-mask}
+      HISTORY_LIMIT: ${HISTORY_LIMIT:-200}
+      RATE_PER_SEC: ${RATE_PER_SEC:-1}
+      RATE_BURST: ${RATE_BURST:-5}
+    # SQLite データを永続化（コンテナを作り直しても保持）
+    volumes:
+      - ltcs-data:/app/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/settings').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  ltcs-data:

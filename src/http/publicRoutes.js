@@ -6,9 +6,15 @@ const eventRepo = require('../repositories/eventRepo');
 const roomRepo = require('../repositories/roomRepo');
 const commentRepo = require('../repositories/commentRepo');
 const reactionRepo = require('../repositories/reactionRepo');
+const settingsService = require('../services/settingsService');
 const presenters = require('../presenters');
 
 const router = express.Router();
+
+// 公開サイト設定（サイト名・投稿者向け注意事項）。全画面が起動時に取得する。
+router.get('/settings', (req, res) => {
+  res.json({ settings: settingsService.getPublic() });
+});
 
 // イベント情報（参加者ヘッダ表示用）
 router.get('/events/:slug', (req, res) => {

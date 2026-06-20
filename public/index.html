@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="ja" data-theme="light">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1" />
@@ -11,8 +11,9 @@
     <!-- 表示名入力 -->
     <section id="view-name" class="hidden" style="display:flex;flex:1;">
       <div class="center-card">
-        <h1>LT Comment Scroll</h1>
+        <h1 id="brand-name">LT Comment Scroll</h1>
         <p>表示名を決めて参加しましょう。アカウント登録は不要です。<br />名前はこのブラウザに保存されます。</p>
+        <div id="notice-name" class="notice hidden"></div>
         <div class="field">
           <label for="name-input">表示名（1〜32文字）</label>
           <input id="name-input" type="text" maxlength="32" placeholder="例: ゲスト" autocomplete="off" />
@@ -28,6 +29,7 @@
         <span id="rooms-theme"></span>
         <button id="rooms-me" class="me"></button>
       </div>
+      <div id="notice-rooms" class="notice notice-bar hidden"></div>
       <div id="rooms-list" class="rooms"></div>
     </section>
 
@@ -43,6 +45,7 @@
       <button id="jump-latest" class="jump-latest hidden">最新へ ↓</button>
       <div id="composer" class="composer">
         <textarea id="msg-input" rows="1" maxlength="500" placeholder="コメントを入力…"></textarea>
+        <button id="msg-clap" class="btn clap" title="拍手（👏888…）">👏</button>
         <button id="msg-send" class="btn send">送信</button>
       </div>
     </section>

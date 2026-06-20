@@ -1,5 +1,6 @@
 'use strict';
 
+const config = require('../config');
 const roomRepo = require('../repositories/roomRepo');
 const commentRepo = require('../repositories/commentRepo');
 const reactionRepo = require('../repositories/reactionRepo');
@@ -48,7 +49,7 @@ module.exports = (io) => {
         if (!name) return reply(ack, { error: { code: 'INVALID_NAME' } });
         const body = identity.normalizeBody(p.body);
         if (!body) return reply(ack, { error: { code: 'INVALID_BODY' } });
-        if (!p.authorId || !p.authorSecret) return reply(ack, { error: { code: 'INVALID_AUTHOR' } });
+        if (!identity.validToken(p.authorId) || !identity.validToken(p.authorSecret)) return reply(ack, { error: { code: 'INVALID_AUTHOR' } });
 
         if (!rateLimiter.allow(p.authorId)) return reply(ack, { error: { code: 'RATE_LIMITED' } });
 
@@ -116,8 +117,9 @@ module.exports = (io) => {
         const p = payload || {};
         const row = p.commentId && commentRepo.get(p.commentId);
         if (!row) return reply(ack, { error: { code: 'NOT_FOUND' } });
-        if (!p.authorId) return reply(ack, { error: { code: 'INVALID_AUTHOR' } });
-        const type = typeof p.type === 'string' && p.type ? p.type.slice(0, 16) : 'like';
+        if (!identity.validToken(p.authorId)) return reply(ack, { error: { code: 'INVALID_AUTHOR' } });
+        // 許可済みリアクション種別のみ受理（不明な値は 'like' に丸める）
+        const type = config.reactionTypes.includes(p.type) ? p.type : 'like';
 
         const added = reactionRepo.toggle(row.id, p.authorId, type);
         const reactions = reactionRepo.countsForComment(row.id);

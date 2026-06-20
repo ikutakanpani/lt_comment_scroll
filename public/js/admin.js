@@ -35,6 +35,25 @@ function showDash() {
   loginView.classList.add('hidden');
   dashView.classList.remove('hidden');
   refreshEvents();
+  loadSiteSettings();
+}
+
+// ===== サイト設定（ページ名称・投稿者注意事項）=====
+async function loadSiteSettings() {
+  await guarded(async () => {
+    const { settings } = await adminApi('/api/admin/settings');
+    document.getElementById('set-site-title').value = settings.siteTitle || '';
+    document.getElementById('set-notice').value = settings.posterNotice || '';
+  });
+}
+function saveSiteSettings() {
+  const siteTitle = document.getElementById('set-site-title').value.trim();
+  const posterNotice = document.getElementById('set-notice').value;
+  if (!siteTitle) { alert('ページ名称を入力してください。'); return; }
+  guarded(async () => {
+    await adminApi('/api/admin/settings', { method: 'PUT', body: JSON.stringify({ siteTitle, posterNotice }) });
+    alert('サイト設定を保存しました。');
+  });
 }
 
 // ===== ログイン =====
@@ -297,6 +316,7 @@ function main() {
   document.getElementById('mod-load').addEventListener('click', loadModeration);
   document.getElementById('ng-add').addEventListener('click', addNgWord);
   document.getElementById('ng-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') addNgWord(); });
+  document.getElementById('set-save').addEventListener('click', saveSiteSettings);
 
   if (getPass()) showDash();
   else showLogin();

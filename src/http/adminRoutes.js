@@ -1,7 +1,9 @@
 'use strict';
 
 const express = require('express');
+const crypto = require('node:crypto');
 const config = require('../config');
+const settingsService = require('../services/settingsService');
 const eventRepo = require('../repositories/eventRepo');
 const roomRepo = require('../repositories/roomRepo');
 const commentRepo = require('../repositories/commentRepo');
@@ -11,14 +13,22 @@ const presenters = require('../presenters');
 
 const roomKey = (id) => `room:${id}`;
 
+// パスコードの定数時間比較（タイミング攻撃対策）。長さが異なる場合は即 false。
+function safeEqual(a, b) {
+  const ba = Buffer.from(String(a));
+  const bb = Buffer.from(String(b));
+  if (ba.length !== bb.length) return false;
+  return crypto.timingSafeEqual(ba, bb);
+}
+
 // io を受け取り、状態変更を関連部屋へ Socket 通知できるようにする。
 module.exports = (io) => {
   const router = express.Router();
 
-  // 管理パスコード認可（全管理ルートに適用）
+  // 管理パスコード認可（全管理ルートに適用）。比較は定数時間で行う。
   router.use((req, res, next) => {
     const pass = req.get('X-Admin-Passcode');
-    if (!pass || pass !== config.adminPasscode) {
+    if (!pass || !safeEqual(pass, config.adminPasscode)) {
       return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: 'invalid passcode' } });
     }
     next();
@@ -33,6 +43,21 @@ module.exports = (io) => {
 
   // パスコード確認
   router.post('/login', (req, res) => res.json({ ok: true }));
+
+  // ===== サイト設定（サイト名・投稿者向け注意事項）=====
+  router.get('/settings', (req, res) => {
+    res.json({ settings: settingsService.getPublic() });
+  });
+
+  router.put('/settings', (req, res) => {
+    try {
+      const { siteTitle, posterNotice } = req.body || {};
+      const settings = settingsService.update({ siteTitle, posterNotice });
+      res.json({ settings });
+    } catch (e) {
+      res.status(400).json({ error: { code: e.code || 'INVALID', message: e.message } });
+    }
+  });
 
   // ===== イベント（LT 大会）=====
   router.get('/events', (req, res) => {

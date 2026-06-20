@@ -13,7 +13,29 @@ const adminRoutesFactory = require('./http/adminRoutes');
 const registerSocket = require('./realtime/socket');
 
 const app = express();
-app.use(express.json());
+
+// セキュリティヘッダ（多層防御）。CSP は同一オリジンの JS/WebSocket のみ許可し、
+// インライン <script> を禁止する（HTML の style 属性のみ style-src 'unsafe-inline' で許可）。
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
+  res.setHeader('Content-Security-Policy', [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    "connect-src 'self' ws: wss:",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "frame-ancestors 'self'",
+  ].join('; '));
+  next();
+});
+
+// JSON ボディは上限付きで受ける（過大ペイロードによる DoS 抑止）
+app.use(express.json({ limit: config.jsonLimit }));
 
 const server = http.createServer(app);
 const io = new Server(server);

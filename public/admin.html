@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="ja" data-theme="light">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -28,6 +28,21 @@
         <span id="theme-slot"></span>
         <button id="logout" class="btn ghost small">ログアウト</button>
       </div>
+    </div>
+
+    <!-- サイト設定（ページ名称・投稿者注意事項） -->
+    <h2>サイト設定</h2>
+    <div class="card">
+      <p class="muted" style="margin-top:0;">参加者・モニター画面に表示される<strong>ページ名称</strong>と<strong>投稿者への注意事項</strong>を編集します。</p>
+      <div class="field" style="margin-bottom:12px;">
+        <label for="set-site-title">ページ名称（サイト名）</label>
+        <input id="set-site-title" type="text" maxlength="60" placeholder="例: 社内LT コメント" />
+      </div>
+      <div class="field" style="margin-bottom:12px;">
+        <label for="set-notice">投稿者への注意事項（誹謗中傷の禁止など・改行可。空欄で非表示）</label>
+        <textarea id="set-notice" rows="5" maxlength="2000" placeholder="投稿の前にお読みください…"></textarea>
+      </div>
+      <button id="set-save" class="btn">保存</button>
     </div>
 
     <!-- イベント（LT大会） -->

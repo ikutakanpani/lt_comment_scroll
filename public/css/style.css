@@ -212,7 +212,9 @@ input[type="text"]:focus, textarea:focus, select:focus {
 }
 .msg.own .bubble { background: var(--own); border-color: var(--own); color: #fff; }
 .msg .edited { font-size: 11px; color: var(--text-dim); }
-.msg .row2 { display: flex; gap: 8px; align-items: center; margin: 5px 6px 0; }
+.msg .row2 { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 5px 6px 0; }
+.msg .reacts { display: flex; flex-wrap: wrap; gap: 6px; }
+.react-btn .cnt { font-variant-numeric: tabular-nums; }
 .react-btn, .act-btn {
   background: var(--surface-2);
   border: 1px solid var(--border);
@@ -243,6 +245,18 @@ input[type="text"]:focus, textarea:focus, select:focus {
   padding: 10px 14px;
 }
 .composer .send { border-radius: 999px; padding: 0 20px; }
+/* 拍手（👏888…）ボタン：送信の隣に置く丸ボタン */
+.composer .clap {
+  flex-shrink: 0;
+  border-radius: 999px;
+  padding: 0 16px;
+  font-size: 18px;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+.composer .clap:hover { border-color: var(--accent); }
+.composer .clap:active { transform: scale(0.94); }
 .composer.disabled { opacity: 0.6; }
 
 .jump-latest {
@@ -320,6 +334,7 @@ input[type="text"]:focus, textarea:focus, select:focus {
   flex-shrink: 0;
 }
 .d-body { font-size: var(--d-font, 40px); line-height: 1.35; word-break: break-word; white-space: pre-wrap; }
+.d-reacts { display: inline-flex; gap: 14px; flex-shrink: 0; align-items: baseline; }
 .d-react { font-size: calc(var(--d-font, 40px) * 0.6); color: var(--ok); flex-shrink: 0; }
 
 .panel {
@@ -364,3 +379,43 @@ th { color: var(--text-dim); font-weight: 600; }
 .pill { font-size: 12px; padding: 2px 8px; border-radius: 999px; }
 .pill.visible { background: rgba(70,211,154,0.16); color: var(--ok); }
 .pill.hidden { background: rgba(255,91,122,0.16); color: var(--danger); }
+
+/* ===== 投稿者向け注意事項 ===== */
+.notice {
+  background: rgba(255, 91, 122, 0.10);
+  border: 1px solid rgba(255, 91, 122, 0.35);
+  color: var(--text);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;       /* admin が入力した改行を保持 */
+  word-break: break-word;
+}
+.center-card .notice { text-align: left; margin-bottom: 4px; }
+.notice-bar { margin: 12px 16px 0; }   /* 部屋一覧上部のバナー配置 */
+
+/* ===== レスポンシブ（スマートフォン）===== */
+@media (max-width: 600px) {
+  .center-card { width: min(94%, 460px); padding: 22px 18px; }
+  .center-card h1 { font-size: 20px; }
+  .topbar { padding: 10px 12px; gap: 8px; }
+  .topbar .title { font-size: 15px; }
+  .rooms { padding: 12px; gap: 10px; }
+  .room-card { padding: 14px; }
+  .feed { padding: 12px 10px 6px; }
+  .msg { max-width: 92%; }
+  .notice-bar { margin: 10px 12px 0; }
+
+  .display-head { padding: 10px 14px; gap: 8px; }
+  .display-feed { padding: 16px 16px 28px; }
+  /* 表示調整パネルは画面下部のシートとして全幅表示（右上固定だと小画面でははみ出すため）*/
+  .panel { top: auto; right: 0; bottom: 0; left: 0; width: auto; border-radius: var(--radius) var(--radius) 0 0; }
+
+  .admin-wrap { padding: 16px 12px 48px; }
+  .admin-wrap h1 { font-size: 19px; }
+  .admin-wrap h2 { font-size: 16px; margin-top: 24px; }
+  .card { padding: 14px; }
+  table { font-size: 13px; }
+  th, td { padding: 8px 6px; }
+}

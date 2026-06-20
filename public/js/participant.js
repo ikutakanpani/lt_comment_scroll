@@ -1,10 +1,8 @@
 // 参加者画面ロジック（詳細設計 9.1）
 import {
   ensureIdentity, getDisplayName, setDisplayName, api, connectSocket,
-  fmtTime, el, errorMessage, applyTheme, makeThemeToggle,
+  fmtTime, el, errorMessage, applyTheme, makeThemeToggle, loadSiteSettings, REACTIONS,
 } from './common.js';
-
-const REACTION_TYPE = 'like';
 
 const state = {
   slug: '',              // イベントのランダム識別子（URL 先頭セグメント）
@@ -129,9 +127,11 @@ function renderChatHeader() {
   const composer = document.getElementById('composer');
   const input = document.getElementById('msg-input');
   const send = document.getElementById('msg-send');
+  const clap = document.getElementById('msg-clap');
   composer.classList.toggle('disabled', closed);
   input.disabled = closed;
   send.disabled = closed;
+  if (clap) clap.disabled = closed;
   input.placeholder = closed ? 'この部屋は受付を終了しました' : 'コメントを入力…';
 }
 
@@ -148,14 +148,18 @@ function renderMessage(c) {
 
   wrap.appendChild(el('div', { class: 'bubble', text: c.body }));
 
-  const likeCount = (c.reactions && c.reactions[REACTION_TYPE]) || 0;
-  const reacted = state.myReactions.has(c.id);
   const row2 = el('div', { class: 'row2' });
-  const reactBtn = el('button', {
-    class: `react-btn ${reacted ? 'active' : ''}`,
-    on: { click: () => toggleReaction(c.id) },
-  }, [`👍 `, el('span', { class: 'cnt', text: String(likeCount) })]);
-  row2.appendChild(reactBtn);
+  const reacts = el('div', { class: 'reacts' });
+  for (const r of REACTIONS) {
+    const count = (c.reactions && c.reactions[r.type]) || 0;
+    const active = state.myReactions.has(`${c.id}:${r.type}`);
+    reacts.appendChild(el('button', {
+      class: `react-btn ${active ? 'active' : ''}`,
+      attrs: { 'data-type': r.type, title: r.label, type: 'button' },
+      on: { click: () => toggleReaction(c.id, r.type) },
+    }, [`${r.emoji} `, el('span', { class: 'cnt', text: String(count) })]));
+  }
+  row2.appendChild(reacts);
 
   if (own) {
     row2.appendChild(el('button', { class: 'act-btn', text: '編集', on: { click: () => editMessage(c.id) } }));
@@ -185,6 +189,24 @@ function sendComment() {
   });
 }
 
+// 拍手（👏 ＋ 8 をランダム個）を即時投稿する。「888…」は LT の定番リアクション。
+function clapBody() {
+  const n = 4 + Math.floor(Math.random() * 5); // 4〜8 個
+  return '👏' + '8'.repeat(n);
+}
+function sendClap() {
+  if (!state.room || state.room.status === 'closed') return;
+  state.socket.emit('comment:create', {
+    roomId: state.room.id,
+    authorId: state.identity.authorId,
+    authorSecret: state.identity.authorSecret,
+    displayName: state.identity.displayName,
+    body: clapBody(),
+  }, (res) => {
+    if (res && res.error) toast(errorMessage(res.error.code));
+  });
+}
+
 function editMessage(id) {
   const node = findMsg(id);
   const current = node ? node.querySelector('.bubble').textContent : '';
@@ -204,13 +226,17 @@ function deleteMessage(id) {
   });
 }
 
-function toggleReaction(id) {
-  // 楽観更新
-  if (state.myReactions.has(id)) state.myReactions.delete(id);
-  else state.myReactions.add(id);
+function toggleReaction(id, type) {
+  const key = `${id}:${type}`;
+  // 楽観更新（自分が押した反応はサーバから個別通知されないためローカルで保持）
+  if (state.myReactions.has(key)) state.myReactions.delete(key);
+  else state.myReactions.add(key);
   const node = findMsg(id);
-  if (node) node.querySelector('.react-btn').classList.toggle('active', state.myReactions.has(id));
-  state.socket.emit('reaction:toggle', { commentId: id, authorId: state.identity.authorId, type: REACTION_TYPE }, (res) => {
+  if (node) {
+    const btn = node.querySelector(`.react-btn[data-type="${type}"]`);
+    if (btn) btn.classList.toggle('active', state.myReactions.has(key));
+  }
+  state.socket.emit('reaction:toggle', { commentId: id, authorId: state.identity.authorId, type }, (res) => {
     if (res && res.error) toast(errorMessage(res.error.code));
   });
 }
@@ -241,7 +267,10 @@ function bindSocket() {
   s.on('comment:reactions', ({ commentId, reactions }) => {
     const node = findMsg(commentId);
     if (!node) return;
-    node.querySelector('.react-btn .cnt').textContent = String((reactions && reactions[REACTION_TYPE]) || 0);
+    for (const r of REACTIONS) {
+      const btn = node.querySelector(`.react-btn[data-type="${r.type}"]`);
+      if (btn) btn.querySelector('.cnt').textContent = String((reactions && reactions[r.type]) || 0);
+    }
   });
   s.on('room:update', (room) => {
     if (!state.room || room.id !== state.room.id) return;
@@ -300,16 +329,34 @@ function routeAfterName() {
 function showFatal(msg) {
   document.querySelector('.app').replaceChildren(
     el('div', { class: 'center-card', attrs: { style: 'margin:auto' } }, [
-      el('h1', { text: 'LT Comment Scroll' }),
+      el('h1', { text: state.siteTitle || 'LT Comment Scroll' }),
       el('p', { text: msg }),
     ]),
   );
+}
+
+// ===== サイト設定（サイト名・投稿者向け注意事項）=====
+function renderNotice(id, text) {
+  const node = document.getElementById(id);
+  if (!node) return;
+  const t = (text || '').trim();
+  node.textContent = t; // textContent で安全に挿入（HTML はテキスト扱い・スクリプト実行なし）
+  node.classList.toggle('hidden', !t);
+}
+function applySiteSettings(s) {
+  state.siteTitle = (s && s.siteTitle) || 'LT Comment Scroll';
+  const brand = document.getElementById('brand-name');
+  if (brand) brand.textContent = state.siteTitle;
+  document.title = state.siteTitle;
+  renderNotice('notice-name', s && s.posterNotice);
+  renderNotice('notice-rooms', s && s.posterNotice);
 }
 
 // ===== 起動 =====
 async function main() {
   state.slug = location.pathname.split('/').filter(Boolean)[0] || '';
   applyTheme();
+  applySiteSettings(await loadSiteSettings());
   document.getElementById('rooms-theme').appendChild(makeThemeToggle());
   document.getElementById('chat-theme').appendChild(makeThemeToggle());
 
@@ -319,6 +366,7 @@ async function main() {
 
   document.getElementById('chat-back').addEventListener('click', goRooms);
   document.getElementById('msg-send').addEventListener('click', sendComment);
+  document.getElementById('msg-clap').addEventListener('click', sendClap);
   const input = document.getElementById('msg-input');
   input.addEventListener('input', () => autosize(input));
   input.addEventListener('keydown', (e) => {
@@ -339,7 +387,7 @@ async function main() {
   try {
     const { event } = await api(`/api/events/${state.slug}`);
     state.event = event;
-    document.title = `${event.title} — LT Comment Scroll`;
+    document.title = `${event.title} — ${state.siteTitle}`;
   } catch (e) {
     showFatal('イベントが見つかりません。URL をご確認ください。');
     return;

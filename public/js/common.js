@@ -42,11 +42,12 @@ export function setDisplayName(name) { setCookie(C_NAME, name); }
 
 // ---- テーマ（ダーク/ライト、Cookie 共有・全画面共通）----
 const C_THEME = 'ltcs_theme';
-export function getTheme() { return getCookie(C_THEME) === 'light' ? 'light' : 'dark'; }
+export function getTheme() { return getCookie(C_THEME) === 'dark' ? 'dark' : 'light'; }
 export function applyTheme(theme) {
   const t = theme || getTheme();
   document.documentElement.setAttribute('data-theme', t);
-  setCookie(C_THEME, t);
+  // 明示的に選択されたテーマのみ Cookie 保存（未選択は既定＝ライトのまま）
+  if (theme) setCookie(C_THEME, theme);
 }
 export function toggleTheme() {
   const next = getTheme() === 'light' ? 'dark' : 'light';
@@ -89,6 +90,20 @@ export function connectSocket() {
   return io({ transports: ['websocket', 'polling'] });
 }
 
+// ---- サイト設定（サイト名・投稿者向け注意事項）----
+// 公開 API /api/settings から取得し、取得失敗時は安全な既定値へフォールバックする。
+let _siteSettings = null;
+export async function loadSiteSettings(force = false) {
+  if (_siteSettings && !force) return _siteSettings;
+  try {
+    const { settings } = await api('/api/settings');
+    _siteSettings = settings;
+  } catch (e) {
+    _siteSettings = { siteTitle: 'LT Comment Scroll', posterNotice: '' };
+  }
+  return _siteSettings;
+}
+
 // ---- 時刻整形 ----
 export function fmtTime(ts) {
   const d = new Date(ts);
@@ -108,6 +123,15 @@ export function el(tag, opts = {}, children = []) {
   }
   return node;
 }
+
+// ---- リアクション種別（絵文字・ラベル）。サーバの config.reactionTypes と一致させる ----
+export const REACTIONS = [
+  { type: 'like', emoji: '👍', label: 'いいね' },
+  { type: 'smile', emoji: '😄', label: '笑顔' },
+  { type: 'cry', emoji: '😢', label: '泣き' },
+  { type: 'surprise', emoji: '😲', label: 'びっくり' },
+  { type: 'praise', emoji: '🎉', label: '賞賛' },
+];
 
 // エラーコード → 日本語メッセージ
 export const ERROR_MESSAGES = {

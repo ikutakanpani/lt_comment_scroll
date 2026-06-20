@@ -81,6 +81,13 @@ CREATE TABLE IF NOT EXISTS ng_words (
   PRIMARY KEY (event_id, word),
   FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE
 );
+
+-- アプリ全体の設定（サイト名・投稿者向け注意事項など）の key-value ストア
+CREATE TABLE IF NOT EXISTS settings (
+  key        TEXT PRIMARY KEY,
+  value      TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
 `);
 
 module.exports = db;

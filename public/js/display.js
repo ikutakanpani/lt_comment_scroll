@@ -1,7 +1,6 @@
 // モニター表示画面ロジック（詳細設計 9.2）
-import { api, connectSocket, el, applyTheme, getTheme } from './common.js';
+import { api, connectSocket, el, applyTheme, getTheme, loadSiteSettings, REACTIONS } from './common.js';
 
-const REACTION_TYPE = 'like';
 const SPEED_LABEL = ['瞬間', '速い', '標準', 'ゆっくり'];
 const SPEED_BEHAVIOR = ['auto', 'smooth', 'smooth', 'smooth'];
 
@@ -65,14 +64,23 @@ function bindPanel() {
 }
 
 // ===== メッセージ描画 =====
+// reactions（種別→件数）から、件数>0 の絵文字バッジをまとめたコンテナを作る。無ければ null。
+function buildReacts(reactions) {
+  const parts = [];
+  for (const r of REACTIONS) {
+    const n = (reactions && reactions[r.type]) || 0;
+    if (n > 0) parts.push(el('span', { class: 'd-react', text: `${r.emoji}${n}` }));
+  }
+  return parts.length ? el('span', { class: 'd-reacts', attrs: { 'data-reacts': '' } }, parts) : null;
+}
+
 function renderMessage(c) {
-  const likeCount = (c.reactions && c.reactions[REACTION_TYPE]) || 0;
-  const children = [
+  const node = el('div', { class: 'd-msg', attrs: { 'data-id': c.id } }, [
     el('span', { class: 'd-name', text: c.displayName + '：' }),
     el('span', { class: 'd-body', text: c.body }),
-  ];
-  if (likeCount > 0) children.push(el('span', { class: 'd-react', attrs: { 'data-react': '' }, text: `👍${likeCount}` }));
-  const node = el('div', { class: 'd-msg', attrs: { 'data-id': c.id } }, children);
+  ]);
+  const reacts = buildReacts(c.reactions);
+  if (reacts) node.appendChild(reacts);
   return node;
 }
 function findMsg(id) { return feed.querySelector(`.d-msg[data-id="${CSS.escape(id)}"]`); }
@@ -101,13 +109,11 @@ function bindSocket() {
   s.on('comment:reactions', ({ commentId, reactions }) => {
     const node = findMsg(commentId);
     if (!node) return;
-    const cnt = (reactions && reactions[REACTION_TYPE]) || 0;
-    let badge = node.querySelector('[data-react]');
-    if (cnt > 0) {
-      if (!badge) { badge = el('span', { class: 'd-react', attrs: { 'data-react': '' } }); node.appendChild(badge); }
-      badge.textContent = `👍${cnt}`;
-      applySettings();
-    } else if (badge) { badge.remove(); }
+    const old = node.querySelector('[data-reacts]');
+    if (old) old.remove();
+    const reacts = buildReacts(reactions);
+    if (reacts) node.appendChild(reacts);
+    applySettings();
   });
   s.on('room:update', (room) => { if (room.id === roomId) { state.room = room; renderHead(); } });
   s.on('room:closed-deleted', ({ roomId: rid }) => {
@@ -132,6 +138,8 @@ async function main() {
   if (!slug || !roomId) { document.getElementById('d-title').textContent = '部屋が指定されていません'; return; }
   bindPanel();
   applySettings();
+  const site = await loadSiteSettings();
+  document.title = `${site.siteTitle} — モニター`;
   try {
     const [{ room }, { comments }] = await Promise.all([
       api(`/api/events/${slug}/rooms/${roomId}`),
@@ -139,6 +147,7 @@ async function main() {
     ]);
     state.room = room;
     renderHead();
+    document.title = `${room.title} — ${site.siteTitle}`;
     feed.replaceChildren(...comments.map(renderMessage));
     applySettings();
     requestAnimationFrame(() => feed.scrollTo({ top: feed.scrollHeight, behavior: 'auto' }));

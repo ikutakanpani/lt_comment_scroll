@@ -17,11 +17,18 @@ const config = {
   historyMax: 500,
   ratePerSec: intEnv('RATE_PER_SEC', 1),
   rateBurst: intEnv('RATE_BURST', 5),
+  // 投稿へのリアクション種別（いいね/笑顔/泣き/びっくり/賞賛）。クライアントと一致させる。
+  reactionTypes: ['like', 'smile', 'cry', 'surprise', 'praise'],
   // 入力上限
   maxNameLen: 32,
   maxBodyLen: 500,
   maxTitleLen: 120,
   maxDescLen: 500,
+  // サイト名・投稿者注意事項の上限
+  maxSiteTitleLen: 60,
+  maxNoticeLen: 2000,
+  // リクエストボディ上限（過大ペイロードによる DoS 抑止）
+  jsonLimit: '32kb',
 };
 
 module.exports = config;
