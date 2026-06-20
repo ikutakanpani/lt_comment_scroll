@@ -14,11 +14,6 @@ const registerSocket = require('./realtime/socket');
 
 const app = express();
 
-// 前段リバースプロキシを信頼する設定。TRUST_PROXY に登録したプロキシからの
-// X-Forwarded-For / X-Forwarded-Proto のみを採用し、実クライアント IP・https 判定を正す。
-// （未登録のソースからの偽装ヘッダは無視される）
-app.set('trust proxy', config.trustProxy);
-
 // セキュリティヘッダ（多層防御）。CSP は同一オリジンの JS/WebSocket のみ許可し、
 // インライン <script> を禁止する（HTML の style 属性のみ style-src 'unsafe-inline' で許可）。
 app.use((req, res, next) => {
