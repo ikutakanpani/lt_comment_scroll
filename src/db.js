@@ -33,10 +33,12 @@ if (legacy) {
 // スキーマ初期化（冪等）。詳細設計 5.1 DDL に対応。
 db.exec(`
 CREATE TABLE IF NOT EXISTS events (
-  id          TEXT PRIMARY KEY,
-  slug        TEXT NOT NULL UNIQUE,       -- 参加者/モニター向けランダム URL の識別子
-  title       TEXT NOT NULL,
-  created_at  INTEGER NOT NULL
+  id             TEXT PRIMARY KEY,
+  slug           TEXT NOT NULL UNIQUE,       -- 参加者/モニター向けランダム URL の識別子
+  title          TEXT NOT NULL,
+  created_at     INTEGER NOT NULL,
+  control_key    TEXT NOT NULL DEFAULT '',   -- 会場コントロール画面（ステージ切替）用の秘匿キー
+  active_room_id TEXT                        -- ステージ（固定 URL 画面）に表示中の部屋。NULL=待機
 );
 
 CREATE TABLE IF NOT EXISTS rooms (
@@ -102,6 +104,22 @@ CREATE TABLE IF NOT EXISTS settings (
   const missing = db.prepare("SELECT id FROM rooms WHERE presenter_key = ''").all();
   if (missing.length) {
     const upd = db.prepare('UPDATE rooms SET presenter_key = ? WHERE id = ?');
+    for (const row of missing) upd.run(crypto.randomBytes(12).toString('base64url'), row.id);
+  }
+}
+
+// --- 追加マイグレーション: events.control_key / events.active_room_id（ステージ切替）---
+{
+  const cols = db.prepare('PRAGMA table_info(events)').all();
+  if (!cols.some((c) => c.name === 'control_key')) {
+    db.exec("ALTER TABLE events ADD COLUMN control_key TEXT NOT NULL DEFAULT ''");
+  }
+  if (!cols.some((c) => c.name === 'active_room_id')) {
+    db.exec('ALTER TABLE events ADD COLUMN active_room_id TEXT');
+  }
+  const missing = db.prepare("SELECT id FROM events WHERE control_key = ''").all();
+  if (missing.length) {
+    const upd = db.prepare('UPDATE events SET control_key = ? WHERE id = ?');
     for (const row of missing) upd.run(crypto.randomBytes(12).toString('base64url'), row.id);
   }
 }

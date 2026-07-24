@@ -27,6 +27,11 @@ function adminRoom(row) {
   return { ...publicRoom(row), presenterKey: row.presenter_key };
 }
 
+// 管理画面向けのイベント表現。control_key（ステージ切替キー）を含むため公開 API へは決して使わない。
+function adminEvent(row) {
+  return { ...publicEvent(row), controlKey: row.control_key, activeRoomId: row.active_room_id || null };
+}
+
 function publicComment(row, reactions) {
   return {
     id: row.id,
@@ -42,4 +47,4 @@ function publicComment(row, reactions) {
   };
 }
 
-module.exports = { publicEvent, publicRoom, adminRoom, publicComment };
+module.exports = { publicEvent, adminEvent, publicRoom, adminRoom, publicComment };

@@ -11,6 +11,7 @@ const reactionRepo = require('../repositories/reactionRepo');
 const ngWordRepo = require('../repositories/ngWordRepo');
 const presenters = require('../presenters');
 const stream = require('../realtime/stream');
+const stage = require('../realtime/stage');
 
 const roomKey = (id) => `room:${id}`;
 
@@ -63,7 +64,7 @@ module.exports = (io) => {
   // ===== イベント（LT 大会）=====
   router.get('/events', (req, res) => {
     const events = eventRepo.list().map((e) => ({
-      ...presenters.publicEvent(e),
+      ...presenters.adminEvent(e),
       roomCount: roomRepo.listByEvent(e.id).length,
     }));
     res.json({ events });
@@ -75,7 +76,7 @@ module.exports = (io) => {
       return res.status(400).json({ error: { code: 'INVALID_TITLE', message: 'title required' } });
     }
     const event = eventRepo.create({ title: title.trim().slice(0, config.maxTitleLen) });
-    res.json({ event: presenters.publicEvent(event) });
+    res.json({ event: presenters.adminEvent(event) });
   });
 
   router.patch('/events/:slug', (req, res) => {
@@ -143,6 +144,8 @@ module.exports = (io) => {
     if (!event) return;
     const room = roomRepo.get(req.params.roomId);
     if (!room || room.event_id !== event.id) return res.status(404).json({ error: { code: 'ROOM_NOT_FOUND' } });
+    // 削除する部屋がステージ表示中なら待機状態へ戻す（削除前に判定が必要）
+    stage.clearIfActive(io, room);
     roomRepo.remove(room.id);
     stream.endForRoom(io, room.id);
     io.to(roomKey(room.id)).emit('room:closed-deleted', { roomId: room.id });

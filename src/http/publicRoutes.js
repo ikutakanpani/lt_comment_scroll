@@ -8,6 +8,7 @@ const commentRepo = require('../repositories/commentRepo');
 const reactionRepo = require('../repositories/reactionRepo');
 const settingsService = require('../services/settingsService');
 const presenters = require('../presenters');
+const stream = require('../realtime/stream');
 
 const router = express.Router();
 
@@ -23,11 +24,13 @@ router.get('/events/:slug', (req, res) => {
   res.json({ event: presenters.publicEvent(event) });
 });
 
-// 部屋一覧（当該イベント）
+// 部屋一覧（当該イベント）。live: 画面共有配信中か（コントロール画面の表示用）
 router.get('/events/:slug/rooms', (req, res) => {
   const event = eventRepo.getBySlug(req.params.slug);
   if (!event) return res.status(404).json({ error: { code: 'EVENT_NOT_FOUND' } });
-  res.json({ rooms: roomRepo.listByEvent(event.id).map(presenters.publicRoom) });
+  res.json({
+    rooms: roomRepo.listByEvent(event.id).map((r) => ({ ...presenters.publicRoom(r), live: stream.isLive(r.id) })),
+  });
 });
 
 // 部屋詳細（イベント所属を検証）

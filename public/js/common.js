@@ -158,6 +158,7 @@ export const ERROR_MESSAGES = {
   SERVER_ERROR: 'サーバーエラーが発生しました。',
   NOT_PRESENTER: '配信権限がありません（別端末が配信を引き継いだ可能性）。',
   INVALID_FRAME: '配信フレームが不正です（サイズ超過の可能性）。',
+  EVENT_NOT_FOUND: 'イベントが見つかりません。',
 };
 
 export function errorMessage(code) {

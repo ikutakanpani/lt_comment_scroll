@@ -59,9 +59,15 @@ app.get('/admin', sendFile('admin.html'));
 // 参加者・モニター: イベントごとのランダム URL 配下
 //   /<slug>/                      参加者（部屋一覧）
 //   /<slug>/room/<roomId>         参加者（チャット直接）
-//   /<slug>/display/<roomId>      モニター表示
-//   /<slug>/live/<roomId>         ライブ視聴（画面共有 + 流れるコメント）
+//   /<slug>/display/<roomId>      モニター表示（部屋固定）
+//   /<slug>/live/<roomId>         ライブ視聴（部屋固定）
 //   /<slug>/present/<roomId>      発表者（画面共有の配信元・要 presenterKey）
+//   /<slug>/stage/display         ステージ・モニター表示（コントロール画面の演目切替に追従）
+//   /<slug>/stage/live            ステージ・ライブ視聴（同上）
+//   /<slug>/control               会場コントロール画面（演目切替・要 controlKey）
+app.get('/:slug/stage/display', sendFile('display.html'));
+app.get('/:slug/stage/live', sendFile('live.html'));
+app.get('/:slug/control', sendFile('control.html'));
 app.get('/:slug/display/:roomId', sendFile('display.html'));
 app.get('/:slug/live/:roomId', sendFile('live.html'));
 app.get('/:slug/present/:roomId', sendFile('present.html'));

@@ -44,6 +44,11 @@ function endForRoom(io, roomId) {
   io.to(roomKey(roomId)).emit('stream:status', statusPayload(roomId));
 }
 
+/** 当該部屋が配信中か（コントロール画面・部屋一覧の LIVE 表示用）。 */
+function isLive(roomId) {
+  return live.has(roomId);
+}
+
 function register(io, socket) {
   // 配信開始（presenter_key で認可）。既存配信があれば引き継ぐ
   // （配信端末のリロード・回線断からの復帰を想定）。
@@ -114,4 +119,4 @@ function register(io, socket) {
   });
 }
 
-module.exports = { register, endForRoom };
+module.exports = { register, endForRoom, isLive };

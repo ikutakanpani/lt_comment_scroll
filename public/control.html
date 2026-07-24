@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LT Comment Scroll — 会場コントロール</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div class="admin-wrap">
+    <div class="row" style="justify-content:space-between;align-items:center;">
+      <h1 id="c-title" style="margin:0;">会場コントロール</h1>
+      <span id="theme-slot"></span>
+    </div>
+    <p class="muted">ここで演目を選ぶと、ステージ URL（会場モニター・オンライン視聴）を開いている全画面が<strong>リアルタイムに切り替わります</strong>。URL の変更・リロードは不要です。</p>
+
+    <div id="c-auth" class="card hidden">
+      <div class="row">
+        <input id="c-key" class="grow" type="text" placeholder="コントロールキー（管理画面のコントロール URL に含まれます）" />
+        <button id="c-connect" class="btn">接続</button>
+      </div>
+    </div>
+
+    <div id="c-main" class="hidden">
+      <h2>いま表示中</h2>
+      <div class="card">
+        <div class="row" style="justify-content:space-between;align-items:center;">
+          <div id="c-active" style="font-weight:700;font-size:18px;">—</div>
+          <button id="c-standby" class="btn ghost small">待機画面に戻す</button>
+        </div>
+      </div>
+
+      <h2>演目を選ぶ</h2>
+      <div class="card" style="padding:0;overflow-x:auto;">
+        <table>
+          <thead>
+            <tr><th>題名 / 説明</th><th>状態</th><th>配信</th><th>操作</th></tr>
+          </thead>
+          <tbody id="c-rooms"></tbody>
+        </table>
+      </div>
+      <div class="row" style="margin-top:8px;">
+        <button id="c-refresh" class="btn ghost small">一覧を更新</button>
+        <span id="c-msg" class="muted"></span>
+      </div>
+
+      <h2>ステージ URL（会場・配信先で開いておく）</h2>
+      <div class="card">
+        <div class="muted">会場モニター（コメントスクロール・全画面表示用）</div>
+        <div class="linkish" id="c-url-display"></div>
+        <div class="muted" style="margin-top:10px;">オンライン視聴（画面共有 + 流れるコメント）</div>
+        <div class="linkish" id="c-url-live"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script type="module" src="/js/control.js"></script>
+</body>
+</html>

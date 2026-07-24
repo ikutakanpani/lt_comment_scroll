@@ -1,17 +1,22 @@
 // モニター表示画面ロジック（詳細設計 9.2）
+// 2 つのモードを持つ:
+//   部屋固定    /<slug>/display/<roomId>  … 従来どおり単一の部屋を表示
+//   ステージ    /<slug>/stage/display     … コントロール画面の演目切替に追従
 import { api, connectSocket, el, applyTheme, getTheme, loadSiteSettings, REACTIONS } from './common.js';
 
 const SPEED_LABEL = ['瞬間', '速い', '標準', 'ゆっくり'];
 const SPEED_BEHAVIOR = ['auto', 'smooth', 'smooth', 'smooth'];
 
-// /<slug>/display/<roomId>
+// /<slug>/display/<roomId> または /<slug>/stage/display
 const _segs = location.pathname.split('/').filter(Boolean);
 const slug = _segs[0];
-const roomId = _segs[2];
+const stageMode = _segs[1] === 'stage';
 
 const state = {
   socket: null,
+  roomId: stageMode ? null : _segs[2],
   room: null,
+  siteTitle: 'LT Comment Scroll',
   settings: loadSettings(),
 };
 
@@ -97,10 +102,57 @@ function append(c) {
   scrollToBottom();
 }
 
+function renderHead() {
+  const st = document.getElementById('d-status');
+  if (!state.room) {
+    document.getElementById('d-title').textContent = stageMode ? '演目の開始をお待ちください' : '部屋が見つかりません';
+    st.className = 'badge';
+    st.textContent = '';
+    return;
+  }
+  document.getElementById('d-title').textContent = state.room.title;
+  st.className = `badge ${state.room.status}`;
+  st.textContent = state.room.status === 'open' ? '受付中' : '終了';
+  document.title = `${state.room.title} — ${state.siteTitle}`;
+}
+
+// ===== 部屋の表示切替（部屋固定モードの初期化・ステージ切替の両方から使う）=====
+async function showRoom(roomId, room) {
+  // 前の部屋の受信を止める
+  if (state.roomId && state.roomId !== roomId && state.socket) {
+    state.socket.emit('room:leave', { roomId: state.roomId }, () => {});
+  }
+  state.roomId = roomId;
+  state.room = room || null;
+  feed.replaceChildren();
+  renderHead();
+  if (!roomId) return; // ステージ待機状態
+
+  try {
+    const [roomRes, commentsRes] = await Promise.all([
+      room ? Promise.resolve({ room }) : api(`/api/events/${slug}/rooms/${roomId}`),
+      api(`/api/events/${slug}/rooms/${roomId}/comments`),
+    ]);
+    // 切替が連打された場合、古い応答は破棄する
+    if (state.roomId !== roomId) return;
+    state.room = roomRes.room;
+    renderHead();
+    feed.replaceChildren(...commentsRes.comments.map(renderMessage));
+    applySettings();
+    requestAnimationFrame(() => feed.scrollTo({ top: feed.scrollHeight, behavior: 'auto' }));
+  } catch (e) {
+    if (state.roomId !== roomId) return;
+    state.room = null;
+    renderHead();
+    return;
+  }
+  if (state.socket) state.socket.emit('room:join', { roomId }, () => {});
+}
+
 // ===== Socket =====
 function bindSocket() {
   const s = state.socket;
-  s.on('comment:new', (c) => { if (c.roomId === roomId) append(c); });
+  s.on('comment:new', (c) => { if (c.roomId === state.roomId) append(c); });
   s.on('comment:update', (c) => {
     const node = findMsg(c.id);
     if (node) node.querySelector('.d-body').textContent = c.body;
@@ -115,48 +167,56 @@ function bindSocket() {
     if (reacts) node.appendChild(reacts);
     applySettings();
   });
-  s.on('room:update', (room) => { if (room.id === roomId) { state.room = room; renderHead(); } });
+  s.on('room:update', (room) => { if (room.id === state.roomId) { state.room = room; renderHead(); } });
   s.on('room:closed-deleted', ({ roomId: rid }) => {
-    if (rid === roomId) {
-      document.getElementById('d-title').textContent = 'この部屋は削除されました';
-      document.getElementById('d-status').className = 'badge';
+    if (rid !== state.roomId) return;
+    if (stageMode) { showRoom(null); return; } // ステージは待機表示へ（通常は stage:update が先に届く）
+    document.getElementById('d-title').textContent = 'この部屋は削除されました';
+    document.getElementById('d-status').className = 'badge';
+  });
+  // ステージ: コントロール画面からの演目切替に追従
+  if (stageMode) {
+    s.on('stage:update', (p) => {
+      if (p.slug !== slug || p.activeRoomId === state.roomId) return;
+      showRoom(p.activeRoomId, p.room);
+    });
+  }
+  s.on('connect', () => {
+    if (stageMode) {
+      // 再接続時も event:join で最新のステージ状態へ同期する
+      s.emit('event:join', { slug }, (res) => {
+        if (!res || res.error) return;
+        if (res.activeRoomId !== state.roomId) showRoom(res.activeRoomId, res.room);
+        else if (state.roomId) s.emit('room:join', { roomId: state.roomId }, () => {});
+      });
+    } else if (state.roomId) {
+      s.emit('room:join', { roomId: state.roomId }, () => {});
     }
   });
-  s.on('connect', () => { s.emit('room:join', { roomId }, () => {}); });
-}
-
-function renderHead() {
-  document.getElementById('d-title').textContent = state.room.title;
-  const st = document.getElementById('d-status');
-  st.className = `badge ${state.room.status}`;
-  st.textContent = state.room.status === 'open' ? '受付中' : '終了';
 }
 
 // ===== 起動 =====
 async function main() {
   applyTheme();
-  if (!slug || !roomId) { document.getElementById('d-title').textContent = '部屋が指定されていません'; return; }
+  if (!slug || (!stageMode && !state.roomId)) {
+    document.getElementById('d-title').textContent = '部屋が指定されていません';
+    return;
+  }
   bindPanel();
   applySettings();
   const site = await loadSiteSettings();
+  state.siteTitle = site.siteTitle;
   document.title = `${site.siteTitle} — モニター`;
-  try {
-    const [{ room }, { comments }] = await Promise.all([
-      api(`/api/events/${slug}/rooms/${roomId}`),
-      api(`/api/events/${slug}/rooms/${roomId}/comments`),
-    ]);
-    state.room = room;
-    renderHead();
-    document.title = `${room.title} — ${site.siteTitle}`;
-    feed.replaceChildren(...comments.map(renderMessage));
-    applySettings();
-    requestAnimationFrame(() => feed.scrollTo({ top: feed.scrollHeight, behavior: 'auto' }));
-  } catch (e) {
-    document.getElementById('d-title').textContent = '部屋が見つかりません';
-    return;
-  }
+
   state.socket = connectSocket();
   bindSocket();
+
+  if (!stageMode) {
+    await showRoom(state.roomId);
+    if (!state.room) document.getElementById('d-title').textContent = '部屋が見つかりません';
+  } else {
+    renderHead(); // 待機表示（実際の部屋は connect → event:join で決まる）
+  }
 }
 
 main();

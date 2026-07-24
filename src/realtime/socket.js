@@ -10,6 +10,7 @@ const ngWordService = require('../services/ngWordService');
 const rateLimiter = require('../services/rateLimiter');
 const presenters = require('../presenters');
 const stream = require('./stream');
+const stage = require('./stage');
 
 const roomKey = (id) => `room:${id}`;
 const reply = (ack, payload) => {
@@ -20,6 +21,8 @@ module.exports = (io) => {
   io.on('connection', (socket) => {
     // ライブ配信（画面共有フレーム中継）のイベント群
     stream.register(io, socket);
+    // ステージ（コントロール画面からの演目切替）のイベント群
+    stage.register(io, socket);
 
     // 部屋へ参加（当該部屋のイベントのみ受信する）
     socket.on('room:join', (payload, ack) => {

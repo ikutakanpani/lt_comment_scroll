@@ -133,7 +133,7 @@ function deleteEvent(ev) {
 
 // ===== イベント詳細（部屋管理など）=====
 function openEvent(ev) {
-  state.current = { slug: ev.slug, title: ev.title };
+  state.current = { slug: ev.slug, title: ev.title, controlKey: ev.controlKey || '' };
   detail.classList.remove('hidden');
   renderDetailHeader();
   refreshRooms();
@@ -147,10 +147,17 @@ function closeEvent() {
 }
 function renderDetailHeader() {
   document.getElementById('ed-title').textContent = `「${state.current.title}」の管理`;
-  const url = `${location.origin}/${state.current.slug}/`;
-  const node = document.getElementById('ed-part-url');
-  node.textContent = url;
-  node.onclick = () => copy(url);
+  const base = `${location.origin}/${state.current.slug}`;
+  const bindUrl = (id, url, label = '') => {
+    const node = document.getElementById(id);
+    node.textContent = url + label;
+    node.onclick = () => copy(url); // コピーは URL のみ（ラベルは含めない）
+  };
+  bindUrl('ed-part-url', `${base}/`);
+  // コントロール URL はキー入り（会場オペレーターにのみ共有すること）
+  bindUrl('ed-control-url', `${base}/control?key=${encodeURIComponent(state.current.controlKey)}`);
+  bindUrl('ed-stage-display-url', `${base}/stage/display`, ' (会場モニター)');
+  bindUrl('ed-stage-live-url', `${base}/stage/live`, ' (オンライン視聴)');
 }
 
 // ===== 部屋 =====

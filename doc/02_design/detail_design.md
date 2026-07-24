@@ -61,12 +61,14 @@ lt_comment_scroll/
 │   │   └── adminRoutes.js       # 管理(パスコード認可) イベント/部屋CRUD/モデレーション/NG
 │   └── realtime/
 │       ├── socket.js            # join/postComment/edit/delete/react ハンドラ
-│       └── stream.js            # ライブ配信（画面共有フレーム中継）ハンドラ
+│       ├── stream.js            # ライブ配信（画面共有フレーム中継）ハンドラ
+│       └── stage.js             # ステージ（演目のリアルタイム切替）ハンドラ
 └── public/
     ├── index.html               # 参加者: 表示名 + 部屋一覧 + チャット (SPA的に切替)
     ├── display.html             # モニター表示
-    ├── live.html                # ライブ視聴（画面共有 + 流れるコメント）
+    ├── live.html                # ライブ視聴（画面共有 + 流れるコメント）※ステージモード兼用
     ├── present.html             # 発表者（画面共有の配信元）
+    ├── control.html             # 会場コントロール（ステージ演目切替）
     ├── admin.html               # 管理画面（イベント作成 + 配下管理）
     ├── css/
     │   └── style.css
@@ -74,9 +76,10 @@ lt_comment_scroll/
         ├── common.js            # 識別子/Cookie/テーマ/API/Socket 接続の共通
         ├── danmaku.js           # ニコニコ風の流れるコメント描画（重なり回避なし）
         ├── participant.js       # 参加者画面ロジック
-        ├── display.js           # モニター表示ロジック
-        ├── live.js              # ライブ視聴ロジック
+        ├── display.js           # モニター表示ロジック（部屋固定/ステージ両モード）
+        ├── live.js              # ライブ視聴ロジック（部屋固定/ステージ両モード）
         ├── present.js           # 発表者（キャプチャ・フレーム送出）ロジック
+        ├── control.js           # 会場コントロール（演目切替）ロジック
         └── admin.js             # 管理画面ロジック
 ```
 
@@ -96,10 +99,12 @@ SQLite。起動時に `db.js` が以下 DDL を冪等に適用する（`CREATE T
 ```sql
 -- イベント（LT 大会）。参加者/モニター向けのランダム URL を slug で識別する。
 CREATE TABLE IF NOT EXISTS events (
-  id          TEXT PRIMARY KEY,          -- UUID
-  slug        TEXT NOT NULL UNIQUE,      -- base64url 12文字(≒72bit) のランダム識別子
-  title       TEXT NOT NULL,             -- 大会名
-  created_at  INTEGER NOT NULL           -- epoch ms
+  id             TEXT PRIMARY KEY,          -- UUID
+  slug           TEXT NOT NULL UNIQUE,      -- base64url 12文字(≒72bit) のランダム識別子
+  title          TEXT NOT NULL,             -- 大会名
+  created_at     INTEGER NOT NULL,          -- epoch ms
+  control_key    TEXT NOT NULL DEFAULT '',  -- 会場コントロール（ステージ切替）キー(base64url 16文字・秘匿)
+  active_room_id TEXT                       -- ステージ表示中の部屋。NULL=待機
 );
 
 -- 部屋（LT 題名）。イベント配下。
@@ -157,7 +162,7 @@ CREATE TABLE IF NOT EXISTS ng_words (
 - `db.js` は起動時、events 概念導入前の旧スキーマ（rooms に `event_id` 列が無い等）を検出した場合、開発データを破棄して再作成する（本番運用前提なしの簡易マイグレーション）。
 - slug は `crypto.randomBytes(9).toString('base64url')`（12文字）で生成し、衝突時はリトライする。
 
-追加マイグレーション: `presenter_key` 列を持たない既存 DB には、起動時に `ALTER TABLE rooms ADD COLUMN` で列を追加し、既存部屋へキーを採番する（`db.js`・冪等）。
+追加マイグレーション: `presenter_key`（rooms）・`control_key` / `active_room_id`（events）列を持たない既存 DB には、起動時に `ALTER TABLE ADD COLUMN` で列を追加し、既存行へキーを採番する（`db.js`・冪等）。
 
 ### 5.2 コメントの公開表現（クライアント配信形）
 
@@ -237,7 +242,8 @@ CREATE TABLE IF NOT EXISTS ng_words (
 | DELETE | `/api/admin/events/:slug/ng-words/:word` | NG ワード削除 |
 
 - イベント/部屋の作成・更新・削除、コメント非表示・削除は、結果を Socket で関連部屋へ通知する（8 章）。
-- 部屋を返す管理 API（一覧・作成・更新）は `presenterKey`（配信キー）を含む admin 表現（`presenters.adminRoom`）で返す。公開 API・Socket ブロードキャストは公開表現（`publicRoom`）のみで、`presenterKey` を決して含めない。
+- 部屋を返す管理 API（一覧・作成・更新）は `presenterKey`（配信キー）を含む admin 表現（`presenters.adminRoom`）で返す。イベントを返す管理 API（一覧・作成）は `controlKey`・`activeRoomId` を含む admin 表現（`adminEvent`）で返す。公開 API・Socket ブロードキャストは公開表現のみで、これらのキーを決して含めない。
+- 公開 `GET /api/events/:slug/rooms` は各部屋に `live`（画面共有配信中か）を含める（コントロール画面の表示用）。
 
 ## 8. Socket.IO イベント設計
 
@@ -257,6 +263,8 @@ CREATE TABLE IF NOT EXISTS ng_words (
 | `stream:frame` | `{ roomId, frame }` | 現配信者のみ受理。data URL 形式（jpeg/webp/png）・サイズ上限・最小間隔を検証→最新フレームとしてメモリ保持→部屋へ volatile `stream:frame`。 |
 | `stream:stop` | `{ roomId }` | 現配信者のみ。配信状態を破棄→部屋へ `stream:status`（live:false）。 |
 | `stream:state` | `{ roomId }` | ack で `{ live, startedAt, frame }`（途中入室者の初期同期用。frame は保持中の最新フレーム）。 |
+| `event:join` | `{ slug }` | 当該 Socket を `event:<eventId>` に join（ステージ画面・コントロール画面用）。ack で `{ ok, event, activeRoomId, room }`（現在のステージ状態）。 |
+| `stage:set` | `{ slug, controlKey, roomId }` | コントロールキーを定数時間比較で検証→`active_room_id` を永続更新（`roomId: null` で待機）→イベントへ `stage:update` を broadcast。部屋の所属イベントも検証。 |
 
 ### 8.2 サーバー → クライアント（部屋単位 broadcast）
 
@@ -271,6 +279,7 @@ CREATE TABLE IF NOT EXISTS ng_words (
 | `stream:status` | `{ roomId, live, startedAt }` | ライブ視聴画面の LIVE/待機表示を切替。 |
 | `stream:frame` | `{ roomId, frame }` | 配信画面（img）を最新フレームへ差し替え。volatile 配信（詰まり時は古いフレームを破棄）。 |
 | `stream:taken-over` | `{ roomId }` | （旧配信者宛）別端末が配信を引き継いだ通知。ローカルのキャプチャを停止。 |
+| `stage:update` | `{ slug, activeRoomId, room }` | （`event:<eventId>` 宛）ステージ画面は当該部屋へ表示を切替（null なら待機表示）。コントロール画面は選択状態を更新。 |
 
 ### 8.3 検証・エラー方針
 
@@ -301,6 +310,14 @@ CREATE TABLE IF NOT EXISTS ng_words (
 - 配信終了条件: `stream:stop`／配信者ソケット切断／部屋・イベント削除（adminRoutes から `stream.endForRoom`）。いずれも部屋へ `stream:status`（live:false）を通知。
 - 引き継ぎ: 正しいキーによる新たな `stream:start` は既存配信を置き換え、旧配信者へ `stream:taken-over` を通知（発表者端末のリロード・回線断復帰を想定）。旧ソケットからのフレームは `NOT_PRESENTER` で拒否。
 
+### 8.7 ステージ切替（stage.js）
+
+- イベントごとの「ステージ表示中の部屋」は `events.active_room_id` に永続（サーバー再起動・画面リロード後も保持）。
+- 認可: `stage:set` の `controlKey` を `events.control_key` と定数時間比較。切替対象の部屋は当該イベント所属かを検証（他イベントの roomId は `ROOM_NOT_FOUND`）。
+- 通知: 切替結果は `event:<eventId>` の Socket ルームへ `stage:update` として broadcast。ステージ画面・コントロール画面は `event:join` でこのルームに入る。
+- 部屋削除時: 削除対象がステージ表示中なら `clearIfActive`（adminRoutes から削除前に呼ぶ）で待機状態へ戻し `stage:update`（null）を通知する。
+- ステージ画面（display.js / live.js のステージモード）: `stage:update` 受信で `room:leave` → 表示リセット →（部屋があれば）履歴/配信状態を取得し `room:join`。切替連打時は roomId 不一致の古い応答を破棄する。再接続時は `event:join` の ack で最新状態へ同期。
+
 ## 9. 画面詳細設計
 
 ### 9.1 参加者画面（`index.html` + `participant.js`）
@@ -320,7 +337,8 @@ URL `/:slug`（または `/:slug/room/:roomId`）。`participant.js` は先頭�
 
 ### 9.2 モニター表示画面（`display.html` + `display.js`）
 
-- URL `/:slug/display/:roomId`（`display.js` がパスから slug・roomId を取得）。
+- URL `/:slug/display/:roomId`（部屋固定モード）または `/:slug/stage/display`（ステージモード。パス第 2 セグメントが `stage` かで判定）。
+- ステージモード: 起動時とソケット接続時に `event:join` で現在の演目へ同期し、`stage:update` で部屋を切替（履歴再取得・feed 差し替え）。待機時は「演目の開始をお待ちください」を表示。
 - 履歴ロード（`GET /api/events/:slug/rooms/:roomId/comments`）→ `room:join` → 受信イベントを大きなフォントで下から積む。
 - 常時最下部追従の自動スクロール（最新が下端）。
 - 表示調整パネル（⚙）: 文字サイズ・行間・自動スクロール速度は端末 localStorage（`ltcs.display`）保持。テーマは共通 Cookie（11.3）で切替。
@@ -328,7 +346,8 @@ URL `/:slug`（または `/:slug/room/:roomId`）。`participant.js` は先頭�
 
 ### 9.2a ライブ視聴画面（`live.html` + `live.js`）
 
-- URL `/:slug/live/:roomId`。部屋情報取得 → Socket 接続 → `room:join` → `stream:state`（ack）で現在の配信状態・最新フレームを初期同期。
+- URL `/:slug/live/:roomId`（部屋固定モード）または `/:slug/stage/live`（ステージモード）。部屋情報取得 → Socket 接続 → `room:join` → `stream:state`（ack）で現在の配信状態・最新フレームを初期同期。
+- ステージモード: `stage:update` で部屋を切替（弾幕クリア・フレームリセット → 新しい部屋の `room:join` + `stream:state`）。投稿欄は表示中の部屋へ投稿する。
 - ステージ: `img`（`object-fit: contain`・黒背景）へ `stream:frame` の data URL をそのまま代入。非配信時は待機表示を重畳（直前フレームは消さない）。
 - 流れるコメント: `comment:new` 受信ごとに `danmaku.js` の `push(body)`。縦位置は `Math.random()` による純粋ランダムで、**重なり回避（レーン管理・衝突判定・位置調整）は実装しない**（特許配慮の恒久方針。`danmaku.js` 冒頭コメントに明記）。横断は Web Animations API の linear アニメーション（約 7〜9 秒・揺らぎ付き）、終了で DOM から除去。同時表示は上限 120 件で古いものから間引く。
 - ヘッダ: LIVE バッジ・コメント表示 ON/OFF・全画面化。下部に表示名 + コメント投稿欄（`comment:create`、参加者画面と同一契約。closed 部屋では無効化）。
@@ -342,11 +361,19 @@ URL `/:slug`（または `/:slug/room/:roomId`）。`participant.js` は先頭�
 - 終了処理: 停止ボタン／ブラウザの「共有を停止」（track `ended`）→ `stream:stop`。`stream:taken-over` 受信・再接続失敗時はローカルのキャプチャを停止して通知表示。Socket 再接続時は共有が生きていれば `stream:start` を再送して配信を継続する。
 - 制約: `getDisplayMedia` はセキュアコンテキスト必須（localhost 以外は HTTPS 必須）。
 
+### 9.2c 会場コントロール画面（`control.html` + `control.js`）
+
+- URL `/:slug/control?key=<controlKey>`（key はクエリから自動入力・手入力も可）。オフライン会場のオペレーター向け。
+- `event:join` で現在のステージ状態を取得し、公開 API の部屋一覧（`live` フラグ付き）をテーブル表示。「この演目を表示」で `stage:set`、「待機画面に戻す」で `stage:set { roomId: null }`。
+- `stage:update` を受けて表示中マーカーを更新（複数のコントロール端末・管理操作との併用を想定）。誤ったキーでの切替は `FORBIDDEN` となりキー入力へ戻す。
+- ステージ URL（`/stage/display`・`/stage/live`）のコピー導線を画面内に持つ（会場・配信先への事前配布用）。
+
 ### 9.3 管理画面（`admin.html` + `admin.js`）
 
 - 固定 URL `/admin`。パスコード入力 → `POST /api/admin/login` 成功でパスコードを sessionStorage 保持、以降ヘッダ付与。401 時はログイン画面へ戻す。
 - サイト設定カード: ページ名称・投稿者向け注意事項・**ライブ配信の画質**（プリセット select、全部屋共通・次回の配信開始から適用）を `PUT /api/admin/settings` で保存。
 - イベント管理: 作成フォーム（大会名）、一覧（大会名・部屋数・参加者URL `/:slug/`・改名・削除・「管理する」）。作成で slug 発行。
+- イベント詳細ヘッダ: 参加者 URL に加え、会場コントロール URL（`/:slug/control?key=<controlKey>`・秘匿）とステージ URL（`/:slug/stage/display`・`/:slug/stage/live`）のコピー導線。
 - イベント選択後の配下管理（同一画面下部に展開）:
   - 部屋管理: 作成フォーム、一覧（題名・状態・コメント数・各行の入室 URL `/:slug/room/:roomId`／モニター URL `/:slug/display/:roomId`／ライブ視聴 URL `/:slug/live/:roomId`／発表者 URL `/:slug/present/:roomId?key=<presenterKey>`（秘匿・発表者本人のみに共有）のコピー・題名編集・受付終了/再開・削除）。
   - モデレーション: 部屋を選んでコメント一覧（hidden 含む）を表示し、非表示／削除を実行。
@@ -364,11 +391,14 @@ URL `/:slug`（または `/:slug/room/:roomId`）。`participant.js` は先頭�
 | `/:slug/display/:roomId` | `public/display.html`（モニター） |
 | `/:slug/live/:roomId` | `public/live.html`（ライブ視聴） |
 | `/:slug/present/:roomId` | `public/present.html`（発表者。配信キーはクエリ `?key=`） |
+| `/:slug/stage/display` | `public/display.html`（ステージ・モニター。演目切替に追従） |
+| `/:slug/stage/live` | `public/live.html`（ステージ・ライブ視聴。演目切替に追従） |
+| `/:slug/control` | `public/control.html`（会場コントロール。キーはクエリ `?key=`） |
 | `/api/...` | REST（7 章） |
 | `/socket.io/...` | Socket.IO |
 | 静的 | `public/`（css/js）。`express.static(..., { index: false })` で `/` の自動 index 配信を抑止し上記リダイレクトを優先 |
 
-- ルート評価順: `/api/admin` → `/api` → `express.static` → `/` → `/admin` → `/:slug/display/:roomId` → `/:slug/live/:roomId` → `/:slug/present/:roomId` → `/:slug/room/:roomId` → `/:slug`。slug は 12 文字ランダムのため `admin` 等の固定パスと衝突しない。
+- ルート評価順: `/api/admin` → `/api` → `express.static` → `/` → `/admin` → `/:slug/stage/display` → `/:slug/stage/live` → `/:slug/control` → `/:slug/display/:roomId` → `/:slug/live/:roomId` → `/:slug/present/:roomId` → `/:slug/room/:roomId` → `/:slug`。slug は 12 文字ランダムのため `admin` 等の固定パスと衝突しない。
 
 ## 11. スタイリング設計
 
