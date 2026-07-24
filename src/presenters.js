@@ -22,6 +22,11 @@ function publicRoom(row) {
   };
 }
 
+// 管理画面向けの部屋表現。presenter_key（配信キー）を含むため公開 API へは決して使わない。
+function adminRoom(row) {
+  return { ...publicRoom(row), presenterKey: row.presenter_key };
+}
+
 function publicComment(row, reactions) {
   return {
     id: row.id,
@@ -37,4 +42,4 @@ function publicComment(row, reactions) {
   };
 }
 
-module.exports = { publicEvent, publicRoom, publicComment };
+module.exports = { publicEvent, publicRoom, adminRoom, publicComment };

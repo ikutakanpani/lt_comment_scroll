@@ -1,5 +1,5 @@
 // 管理画面ロジック（イベント作成 + イベント配下の部屋/モデレーション/NG 管理）
-import { api, el, fmtTime, applyTheme, makeThemeToggle } from './common.js';
+import { api, el, fmtTime, applyTheme, makeThemeToggle, STREAM_QUALITY_PRESETS } from './common.js';
 
 const PASS_KEY = 'ltcs.admin.pass';
 const getPass = () => sessionStorage.getItem(PASS_KEY) || '';
@@ -44,14 +44,16 @@ async function loadSiteSettings() {
     const { settings } = await adminApi('/api/admin/settings');
     document.getElementById('set-site-title').value = settings.siteTitle || '';
     document.getElementById('set-notice').value = settings.posterNotice || '';
+    document.getElementById('set-quality').value = settings.streamQuality || 'standard';
   });
 }
 function saveSiteSettings() {
   const siteTitle = document.getElementById('set-site-title').value.trim();
   const posterNotice = document.getElementById('set-notice').value;
+  const streamQuality = document.getElementById('set-quality').value;
   if (!siteTitle) { alert('ページ名称を入力してください。'); return; }
   guarded(async () => {
-    await adminApi('/api/admin/settings', { method: 'PUT', body: JSON.stringify({ siteTitle, posterNotice }) });
+    await adminApi('/api/admin/settings', { method: 'PUT', body: JSON.stringify({ siteTitle, posterNotice, streamQuality }) });
     alert('サイト設定を保存しました。');
   });
 }
@@ -168,6 +170,9 @@ function roomRow(room) {
   const base = `${location.origin}/${state.current.slug}`;
   const partUrl = `${base}/room/${room.id}`;
   const monUrl = `${base}/display/${room.id}`;
+  const liveUrl = `${base}/live/${room.id}`;
+  // 発表者 URL は配信キー入り（発表者本人にのみ共有すること）
+  const presUrl = `${base}/present/${room.id}?key=${encodeURIComponent(room.presenterKey || '')}`;
 
   const titleCell = el('td', {}, [
     el('div', { text: room.title, attrs: { style: 'font-weight:700' } }),
@@ -181,6 +186,8 @@ function roomRow(room) {
   const linkCell = el('td', {}, [
     el('div', { class: 'linkish', text: partUrl, on: { click: () => copy(partUrl) } }),
     el('div', { class: 'linkish', text: monUrl + ' (モニター)', on: { click: () => copy(monUrl) } }),
+    el('div', { class: 'linkish', text: liveUrl + ' (ライブ視聴)', on: { click: () => copy(liveUrl) } }),
+    el('div', { class: 'linkish', text: presUrl + ' (発表者・秘匿)', on: { click: () => copy(presUrl) } }),
   ]);
   const toggleLabel = room.status === 'open' ? '受付終了' : '再開';
   const actionCell = el('td', {}, [
@@ -305,6 +312,9 @@ async function copy(text) {
 function main() {
   applyTheme();
   document.getElementById('theme-slot').appendChild(makeThemeToggle());
+  document.getElementById('set-quality').replaceChildren(
+    ...STREAM_QUALITY_PRESETS.map((p) => el('option', { text: p.label, attrs: { value: p.value } })),
+  );
 
   document.getElementById('pass-submit').addEventListener('click', () => doLogin(document.getElementById('pass-input').value.trim()));
   document.getElementById('pass-input').addEventListener('keydown', (e) => { if (e.key === 'Enter') doLogin(e.target.value.trim()); });

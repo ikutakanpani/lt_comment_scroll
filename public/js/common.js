@@ -124,6 +124,18 @@ export function el(tag, opts = {}, children = []) {
   return node;
 }
 
+// ---- 配信画質プリセット。サーバの config.streamQualityLevels と一致させる ----
+// 発表者画面が配信開始時に適用（maxWidth: 送出フレーム最大幅 / fps: 送出レート / jpegQuality: 圧縮率）。
+export const STREAM_QUALITY_PRESETS = [
+  { value: 'low', label: '低（軽量・回線が細い会場向け）', maxWidth: 960, fps: 1, jpegQuality: 0.6 },
+  { value: 'standard', label: '標準（1280px・2fps）', maxWidth: 1280, fps: 2, jpegQuality: 0.75 },
+  { value: 'high', label: '高画質（フルHD 1920px・3fps）', maxWidth: 1920, fps: 3, jpegQuality: 0.85 },
+  { value: 'ultra', label: '最高（2560px・5fps・高帯域）', maxWidth: 2560, fps: 5, jpegQuality: 0.92 },
+];
+export function streamQualityPreset(value) {
+  return STREAM_QUALITY_PRESETS.find((p) => p.value === value) || STREAM_QUALITY_PRESETS[1];
+}
+
 // ---- リアクション種別（絵文字・ラベル）。サーバの config.reactionTypes と一致させる ----
 export const REACTIONS = [
   { type: 'like', emoji: '👍', label: 'いいね' },
@@ -144,6 +156,8 @@ export const ERROR_MESSAGES = {
   INVALID_NAME: '表示名を入力してください。',
   NOT_FOUND: '対象が見つかりません（削除済みの可能性）。',
   SERVER_ERROR: 'サーバーエラーが発生しました。',
+  NOT_PRESENTER: '配信権限がありません（別端末が配信を引き継いだ可能性）。',
+  INVALID_FRAME: '配信フレームが不正です（サイズ超過の可能性）。',
 };
 
 export function errorMessage(code) {

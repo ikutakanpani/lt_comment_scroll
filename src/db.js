@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 const config = require('./config');
 
@@ -39,13 +40,14 @@ CREATE TABLE IF NOT EXISTS events (
 );
 
 CREATE TABLE IF NOT EXISTS rooms (
-  id          TEXT PRIMARY KEY,
-  event_id    TEXT NOT NULL,
-  title       TEXT NOT NULL,
-  description TEXT NOT NULL DEFAULT '',
-  status      TEXT NOT NULL DEFAULT 'open',
-  created_at  INTEGER NOT NULL,
-  sort_order  INTEGER NOT NULL DEFAULT 0,
+  id            TEXT PRIMARY KEY,
+  event_id      TEXT NOT NULL,
+  title         TEXT NOT NULL,
+  description   TEXT NOT NULL DEFAULT '',
+  status        TEXT NOT NULL DEFAULT 'open',
+  created_at    INTEGER NOT NULL,
+  sort_order    INTEGER NOT NULL DEFAULT 0,
+  presenter_key TEXT NOT NULL DEFAULT '',   -- ライブ配信（画面共有）開始用の秘匿キー
   FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_rooms_event ON rooms(event_id, sort_order);
@@ -89,5 +91,19 @@ CREATE TABLE IF NOT EXISTS settings (
   updated_at INTEGER NOT NULL
 );
 `);
+
+// --- 追加マイグレーション: rooms.presenter_key（ライブ配信キー）---
+// 既存 DB（列なし）には列を追加し、既存部屋へキーを採番する。
+{
+  const cols = db.prepare('PRAGMA table_info(rooms)').all();
+  if (!cols.some((c) => c.name === 'presenter_key')) {
+    db.exec("ALTER TABLE rooms ADD COLUMN presenter_key TEXT NOT NULL DEFAULT ''");
+  }
+  const missing = db.prepare("SELECT id FROM rooms WHERE presenter_key = ''").all();
+  if (missing.length) {
+    const upd = db.prepare('UPDATE rooms SET presenter_key = ? WHERE id = ?');
+    for (const row of missing) upd.run(crypto.randomBytes(12).toString('base64url'), row.id);
+  }
+}
 
 module.exports = db;

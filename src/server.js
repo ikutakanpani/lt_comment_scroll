@@ -38,7 +38,8 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: config.jsonLimit }));
 
 const server = http.createServer(app);
-const io = new Server(server);
+// maxHttpBufferSize: 画面共有フレーム（data URL、~1MB 超）が通るよう既定 1MB から引き上げ
+const io = new Server(server, { maxHttpBufferSize: config.socketMaxBufferBytes });
 
 const publicDir = path.join(__dirname, '..', 'public');
 const sendFile = (name) => (req, res) => res.sendFile(path.join(publicDir, name));
@@ -59,7 +60,11 @@ app.get('/admin', sendFile('admin.html'));
 //   /<slug>/                      参加者（部屋一覧）
 //   /<slug>/room/<roomId>         参加者（チャット直接）
 //   /<slug>/display/<roomId>      モニター表示
+//   /<slug>/live/<roomId>         ライブ視聴（画面共有 + 流れるコメント）
+//   /<slug>/present/<roomId>      発表者（画面共有の配信元・要 presenterKey）
 app.get('/:slug/display/:roomId', sendFile('display.html'));
+app.get('/:slug/live/:roomId', sendFile('live.html'));
+app.get('/:slug/present/:roomId', sendFile('present.html'));
 app.get('/:slug/room/:roomId', sendFile('index.html'));
 app.get('/:slug', sendFile('index.html'));
 

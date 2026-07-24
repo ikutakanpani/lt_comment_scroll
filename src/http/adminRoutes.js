@@ -10,6 +10,7 @@ const commentRepo = require('../repositories/commentRepo');
 const reactionRepo = require('../repositories/reactionRepo');
 const ngWordRepo = require('../repositories/ngWordRepo');
 const presenters = require('../presenters');
+const stream = require('../realtime/stream');
 
 const roomKey = (id) => `room:${id}`;
 
@@ -51,8 +52,8 @@ module.exports = (io) => {
 
   router.put('/settings', (req, res) => {
     try {
-      const { siteTitle, posterNotice } = req.body || {};
-      const settings = settingsService.update({ siteTitle, posterNotice });
+      const { siteTitle, posterNotice, streamQuality } = req.body || {};
+      const settings = settingsService.update({ siteTitle, posterNotice, streamQuality });
       res.json({ settings });
     } catch (e) {
       res.status(400).json({ error: { code: e.code || 'INVALID', message: e.message } });
@@ -93,6 +94,7 @@ module.exports = (io) => {
     if (!event) return;
     // 配下の各部屋へ削除通知（接続中の参加者・モニターを離脱させる）
     for (const room of roomRepo.listByEvent(event.id)) {
+      stream.endForRoom(io, room.id);
       io.to(roomKey(room.id)).emit('room:closed-deleted', { roomId: room.id });
     }
     eventRepo.remove(event.id);
@@ -104,7 +106,7 @@ module.exports = (io) => {
     const event = resolveEvent(req, res);
     if (!event) return;
     const rooms = roomRepo.listByEvent(event.id).map((r) => ({
-      ...presenters.publicRoom(r),
+      ...presenters.adminRoom(r),
       commentCount: commentRepo.countForRoom(r.id),
     }));
     res.json({ rooms });
@@ -122,7 +124,7 @@ module.exports = (io) => {
       title: title.trim().slice(0, config.maxTitleLen),
       description: (description || '').toString().slice(0, config.maxDescLen),
     });
-    res.json({ room: presenters.publicRoom(room) });
+    res.json({ room: presenters.adminRoom(room) });
   });
 
   router.patch('/events/:slug/rooms/:roomId', (req, res) => {
@@ -131,9 +133,9 @@ module.exports = (io) => {
     const room = roomRepo.get(req.params.roomId);
     if (!room || room.event_id !== event.id) return res.status(404).json({ error: { code: 'ROOM_NOT_FOUND' } });
     const updated = roomRepo.update(room.id, req.body || {});
-    const pub = presenters.publicRoom(updated);
-    io.to(roomKey(room.id)).emit('room:update', pub);
-    res.json({ room: pub });
+    // Socket 通知は公開表現（presenterKey を漏らさない）、管理応答のみ admin 表現
+    io.to(roomKey(room.id)).emit('room:update', presenters.publicRoom(updated));
+    res.json({ room: presenters.adminRoom(updated) });
   });
 
   router.delete('/events/:slug/rooms/:roomId', (req, res) => {
@@ -142,6 +144,7 @@ module.exports = (io) => {
     const room = roomRepo.get(req.params.roomId);
     if (!room || room.event_id !== event.id) return res.status(404).json({ error: { code: 'ROOM_NOT_FOUND' } });
     roomRepo.remove(room.id);
+    stream.endForRoom(io, room.id);
     io.to(roomKey(room.id)).emit('room:closed-deleted', { roomId: room.id });
     res.json({ ok: true });
   });

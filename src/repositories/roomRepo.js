@@ -1,12 +1,12 @@
 'use strict';
 
-const { randomUUID } = require('node:crypto');
+const { randomUUID, randomBytes } = require('node:crypto');
 const db = require('../db');
 const config = require('../config');
 
 const insertStmt = db.prepare(
-  `INSERT INTO rooms (id, event_id, title, description, status, created_at, sort_order)
-   VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  `INSERT INTO rooms (id, event_id, title, description, status, created_at, sort_order, presenter_key)
+   VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 );
 const getStmt = db.prepare('SELECT * FROM rooms WHERE id = ?');
 const listByEventStmt = db.prepare(
@@ -17,7 +17,8 @@ const delStmt = db.prepare('DELETE FROM rooms WHERE id = ?');
 function create({ eventId, title, description }) {
   const id = randomUUID();
   const now = Date.now();
-  insertStmt.run(id, eventId, title, description || '', 'open', now, now);
+  // presenter_key: ライブ配信（画面共有）開始用の秘匿キー。管理画面経由でのみ配布する。
+  insertStmt.run(id, eventId, title, description || '', 'open', now, now, randomBytes(12).toString('base64url'));
   return getStmt.get(id);
 }
 
