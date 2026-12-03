@@ -9,7 +9,7 @@
 // 並べ方（09 §3.2）: PC は左にコメントの一覧、右に絞り込み・投影・NG 語。コメントの操作は 1 行で、削除は「…」の中。
 // 今の画面で開く（共通の枠を出す。別のウィンドウにはしない。2026-12-01 利用者の判断。09 §3.1）。
 import {
-  api, applyTheme, ask, connectSocket, el, errorMessage, fmtStamp, isEnterKey, loadEvent, loginUrl, moreButton,
+  api, applyTheme, ask, authorIdOf, authorIdTag, badgeOf, connectSocket, el, errorMessage, fmtStamp, isEnterKey, loadEvent, loginUrl, moreButton,
   pageContext, reactionEntries, REACTIONS, reactionTotal, timeOf,
 } from './common.js';
 
@@ -22,6 +22,8 @@ const state = {
   programs: [],            // 大会の演目（トラックの順・演目の順）
   programId: null,         // モデレーションする演目
   comments: new Map(),     // id → コメント（非表示を含む。status 付き）
+  authors: new Map(),      // 投稿者の鍵 → { kind, email, emailVerified, emailMasked }（09 §7.14。知らない鍵は 1 件ずつ引く）
+  authorWait: new Set(),   // 引いている途中の鍵
   projection: { kind: 'none' },
   hovering: false,         // 一覧の上にポインタがあるか（行の位置が動く更新を保留する）
   dirty: false,            // 保留中の「位置が動く更新」（追加・削除・並び替え）があるか
@@ -89,7 +91,8 @@ function matches(c, f) {
   if (f.status !== 'all' && c.status !== f.status) return false;
   if (f.react === 'any' && reactionTotal(c.reactions) === 0) return false;
   if (typedReaction(f) && !((c.reactions && c.reactions[f.react]) > 0)) return false;
-  if (f.q && !`${c.displayName}\n${c.body}`.toLowerCase().includes(f.q)) return false;
+  // 検索は、名前・本文に加えて、投稿者の ID とメールアドレス（見えている形）にも当てる
+  if (f.q && !`${c.displayName}\n${c.body}\n${authorIdOf(c) || ''}\n${(state.authors.get(c.author) || {}).email || ''}`.toLowerCase().includes(f.q)) return false;
   return true;
 }
 // 「リアクションが多い順」の基準。種別を指定しているときはその種別の件数、それ以外は合計。
@@ -173,6 +176,34 @@ function renderStatus() {
   }
 }
 
+// ===== 投稿者の情報（ID・メールアドレス。09 §7.14）=====
+/** 行に出す投稿者の情報: ID は常に。アカウントの人はメールアドレス（権限により一部を伏せた形）、ゲストは「ゲスト」 */
+function authorInfo(c) {
+  const a = c.author ? state.authors.get(c.author) : null;
+  return [
+    authorIdTag(c),
+    a && a.email ? el('span', { class: 'mod-email', text: a.email, attrs: a.emailVerified ? { title: 'Google・GitHub で確かめられたアドレス' } : {} }) : null,
+    a && a.email && a.emailVerified ? el('span', { class: 'mod-email-ok', text: '✓', attrs: { 'aria-label': '確認済み' } }) : null,
+    a && a.kind === 'guest' && c.badge !== 'guest' ? el('span', { class: 'mod-email', text: 'ゲスト' }) : null,
+  ];
+}
+/** 新着の投稿者（まだ知らない鍵）を 1 件引いて、その人のコメントの行を描き直す */
+async function fetchAuthor(c) {
+  const key = c && c.author;
+  if (!key || state.authors.has(key) || state.authorWait.has(key)) return;
+  state.authorWait.add(key);
+  try {
+    const r = await api(`${ctx.apiBase}/comments/${encodeURIComponent(c.id)}/author`);
+    if (r.author && r.author.key) state.authors.set(r.author.key, r.author);
+    for (const x of state.comments.values()) if (x.author === key) state.touched.add(x.id);
+    scheduleSync();
+  } catch (e) {
+    /* 引けなければ ID だけ（次の再取得で入る） */
+  } finally {
+    state.authorWait.delete(key);
+  }
+}
+
 // ===== 一覧の描画 =====
 function renderRow(c) {
   const p = state.projection;
@@ -188,6 +219,8 @@ function renderRow(c) {
 
   const head = el('div', { class: 'mod-head' }, [
     el('span', { class: 'mod-name', text: c.displayName }),
+    badgeOf(c),
+    ...authorInfo(c),
     el('span', { class: 'muted', text: fmtStamp(c.createdAt) }),
     // ※ 状態の class に "hidden" は使わない（共通の .hidden{display:none} と衝突するため）
     el('span', { class: `pill ${off ? 'off' : 'visible'}`, text: off ? '非表示' : '表示中' }),
@@ -314,6 +347,7 @@ async function loadComments({ structural = true } = {}) {
     const res = await api(`${ctx.apiBase}/programs/${encodeURIComponent(programId)}/comments?all=1`);
     if (seq !== state.loadSeq || programId !== state.programId) return; // 古い応答
     const next = new Map(res.comments.map((c) => [c.id, c]));
+    for (const [key, a] of Object.entries(res.authors || {})) state.authors.set(key, a);
     if (structural) {
       state.comments = next;
       state.projection = normalizeProjection(res.projection);
@@ -569,6 +603,7 @@ function bindSocket() {
   s.on('comment:new', (c) => {
     if (!c || !mine(c.programId) || state.comments.has(c.id)) return;
     state.comments.set(c.id, { ...c, status: c.status || 'visible' });
+    fetchAuthor(c);
     if (matches(c, currentFilter())) state.pendingNew++;
     state.dirty = true;
     noteEvent();

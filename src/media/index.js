@@ -15,7 +15,7 @@
 const { WebhookReceiver } = require('livekit-server-sdk');
 const { createRegistry } = require('./registry');
 const { createLiveState } = require('./liveState');
-const { createSync, listLive, removeParticipant, removeParticipantUnless } = require('./sync');
+const { createSync, listLive, countRooms, removeParticipant, removeParticipantUnless } = require('./sync');
 const { createDemand } = require('./demand');
 const sources = require('./sources');
 const tokens = require('./tokens');
@@ -295,6 +295,8 @@ function createMedia({ pools, cipher, bus, log = console, opts = {} }) {
     multiview,
     previewJobs,
     webhook,
+    /** 部屋の数と参加者の数（メトリクス画面。07 §18。opts.countRooms で差し替えられる＝試験） */
+    countRooms: (server) => (opts.countRooms || countRooms)(server),
     /** 台帳を読み直す（試験・管理の API の後） */
     reload: () => registry.reload(),
     /** 進行中の「NanoKVM の部屋の入室の確かめ」が終わるのを待つ（試験） */

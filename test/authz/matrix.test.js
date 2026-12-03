@@ -52,6 +52,7 @@ sys.media_servers        ok   ok   403  403  403  403  403  403  403  403  403  
 sys.iot_numbers          ok   ok   403  403  403  403  403  403  403  403  403  403  403  403  403
 sys.users                ok   ok   403  403  403  403  403  403  403  403  403  403  403  403  403
 sys.idps                 ok   ok   403  403  403  403  403  403  403  403  403  403  403  403  403
+sys.metrics              ok   ok   403  403  403  403  403  403  403  403  403  403  403  403  403
 sys.quotas               403  403  403  403  403  403  403  403  403  403  403  403  403  403  403
 sys.audit                403  403  403  403  403  403  403  403  403  403  403  403  403  403  403
 tenant.view              404  ok   ok   ok   ok   ok   ok   ok   ok   P    404  404  404  404  404
@@ -211,7 +212,7 @@ test('画面用の権限の要約', () => {
   const tenants = [{ id: T, slug: 'demo', status: 'active' }];
   assert.deepEqual(summarize(PRINCIPALS.mem, tenants), { sys: [], tenants: { demo: ['tenant.view'] } });
   const ta = summarize(PRINCIPALS.saTa, tenants);
-  assert.deepEqual(ta.sys, ['sys.settings', 'sys.tenants', 'sys.media_servers', 'sys.iot_numbers', 'sys.users', 'sys.idps']);
+  assert.deepEqual(ta.sys, ['sys.settings', 'sys.tenants', 'sys.media_servers', 'sys.iot_numbers', 'sys.users', 'sys.idps', 'sys.metrics']);
   assert.ok(ta.tenants.demo.includes('tenant.members'));
   assert.ok(!ta.tenants.demo.includes('tenant.export')); // 第 2 段階
   assert.deepEqual(summarize(PRINCIPALS.pend, tenants), { sys: [], tenants: {} });

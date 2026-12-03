@@ -27,6 +27,7 @@ const PERMISSIONS = Object.freeze({
   'sys.iot_numbers': P('sys', 1, ['server_admin']),
   'sys.users': P('sys', 1, ['server_admin']),
   'sys.idps': P('sys', 1, ['server_admin']), // 外部 SSO（2026-11-30 に第 1 段階へ。03 §9）
+  'sys.metrics': P('sys', 1, ['server_admin']), // サーバの状態（メトリクス画面。2026-12-03。07 §18）
   'sys.quotas': P('sys', 2, ['server_admin']),
   'sys.audit': P('sys', 2, ['server_admin']),
 

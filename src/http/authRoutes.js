@@ -11,7 +11,7 @@ const { withSystem } = require('../db/context');
 const { createFlow, consumeFlow } = require('../auth/flows');
 const passkeys = require('../auth/passkeys');
 const { createSession, revokeSession, revokeReplacedSession, revokeUserSessions } = require('../auth/sessions');
-const { findUsableInvite, findUsableInviteById, joinWithInvite } = require('../auth/invites');
+const { findTicket, findTicketByRef } = require('../auth/tickets');
 const {
   findUsableRecovery, findUsableRecoveryById, markRecoveryUsed, recoveryDenial, rejectRecovery,
 } = require('../auth/recovery');
@@ -86,9 +86,9 @@ function authRoutes({ pools, cfg, limiter, bus }) {
     res.json({ next: out.next });
   }));
 
-  // ===== 新規登録（招待リンクから。[03] §3.1）=====
+  // ===== 新規登録（招待リンク、またはアカウントでの参加を受けるゲスト参加リンクから。[03] §3.1・§7.1）=====
   router.post('/signup/options', limiter.middleware('signup'), asyncHandler(async (req, res) => {
-    const { invite: token, email, nickname, acceptTerms } = req.body || {};
+    const { invite, guestLink, email, nickname, acceptTerms } = req.body || {};
     const e = normalizeEmail(email);
     const n = normalizeNickname(nickname);
     const details = {};
@@ -96,13 +96,13 @@ function authRoutes({ pools, cfg, limiter, bus }) {
     if (!n) details.nickname = '1〜32 文字';
     if (acceptTerms !== true) details.acceptTerms = '利用規約への同意が要ります';
     if (Object.keys(details).length) throw errors.validation(details);
-    const invite = await findUsableInvite(sq, token);
-    if (!invite) throw errors.linkUnavailable();
+    const ticket = await findTicket(sq, { invite, guestLink });
+    if (!ticket) throw errors.linkUnavailable();
     const userId = crypto.randomUUID();
     const options = await passkeys.registrationOptions(cfg, { userId, email: e, nickname: n });
     const flowId = await createFlow(
       sq, 'signup',
-      { userId, email: e, nickname: n, inviteId: invite.id, challenge: options.challenge },
+      { userId, email: e, nickname: n, ...ticket.ref, challenge: options.challenge },
       passkeys.REGISTER_TTL_SEC,
     );
     res.json({ flowId, options });
@@ -115,29 +115,29 @@ function authRoutes({ pools, cfg, limiter, bus }) {
     const reg = await passkeys.verifyRegistration(cfg, response, flow.challenge);
     const out = await withSystem(sys, async (q) => {
       // 開いてから完了までの間に失効・使い切られていないか、行を押さえて確かめ直す
-      const invite = await findUsableInviteById(q, flow.inviteId, { forUpdate: true });
-      if (!invite) throw errors.linkUnavailable();
+      const ticket = await findTicketByRef(q, flow, { forUpdate: true });
+      if (!ticket) throw errors.linkUnavailable();
       await q(
         `INSERT INTO users (id, email, nickname, terms_accepted_at, last_login_at, last_tenant_id)
          VALUES ($1, lower($2), $3, now(), now(), $4)`,
-        [flow.userId, flow.email, flow.nickname, invite.tenant_id],
+        [flow.userId, flow.email, flow.nickname, ticket.tenantId],
       );
       await passkeys.insertPasskey(q, flow.userId, reg);
-      const joined = await joinWithInvite(q, invite, flow.userId);
+      const joined = await ticket.join(q, flow.userId);
       const replaced = req.auth ? await revokeReplacedSession(q, req.auth.session.tokenHash) : null;
       const s = await createSession(q, { userId: flow.userId, method: 'passkey', ip: req.ip, userAgent: ua(req) });
       const actor = actors.user({ id: flow.userId, nickname: flow.nickname });
-      const base = { tenantId: invite.tenant_id, actor, targetType: 'user', targetId: flow.userId, ip: req.ip };
-      await record(q, { ...base, action: 'user.signup', details: { inviteId: invite.id } });
-      await record(q, { ...base, action: joined.status === 'active' ? 'member.join' : 'member.request', details: { inviteId: invite.id } });
-      return { s, invite, joined, replaced };
+      const base = { tenantId: ticket.tenantId, actor, targetType: 'user', targetId: flow.userId, ip: req.ip };
+      await record(q, { ...base, action: 'user.signup', details: { ...ticket.ref } });
+      await record(q, { ...base, action: joined.status === 'active' ? 'member.join' : 'member.request', details: { ...ticket.ref } });
+      return { s, ticket, joined, replaced };
     });
     if (out.replaced) bus.emit('sessions.revoked', out.replaced); // このブラウザにあった前のセッションの画面を切る
-    bus.emit('membership.changed', { tenantId: out.invite.tenant_id, userId: flow.userId });
+    bus.emit('membership.changed', { tenantId: out.ticket.tenantId, userId: flow.userId });
     setCookie(res, NAMES.session, out.s.token, out.s.maxAgeSec);
     res.status(201).json({
-      next: out.joined.status === 'active' ? `/t/${out.invite.tenant_slug}` : '/portal',
-      membership: { tenant: { slug: out.invite.tenant_slug, name: out.invite.tenant_name }, status: out.joined.status },
+      next: out.joined.status === 'active' ? out.ticket.activeNext : '/portal',
+      membership: { tenant: out.ticket.tenant, status: out.joined.status },
     });
   }));
 

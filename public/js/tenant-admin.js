@@ -7,13 +7,15 @@
 //   キー・回復リンクは表示が 1 回だけ（showOnce）。招待・ゲストのリンクはあとからも写せる（サーバが戻せる形で持つ）。
 //   v1 から戻したもの（2026-12-01）: 大会の行の演目の数、発表者モニターの IoT 番号（#16）と、状態の文言の取り直し（画面が見えている間
 //   5 秒ごと。行は作り直さない＝開いた欄・書きかけはそのまま。admin-kit の lcdPoller）。
-import { api, applyTheme, el, fmtPeriod, isEnterKey, navigate, STREAM_QUALITY_PRESETS } from './common.js';
+import { api, applyTheme, BADGE_LABELS, el, fmtPeriod, isEnterKey, navigate, STREAM_QUALITY_PRESETS } from './common.js';
 import {
   btn, clearDrafts, copyField, copyText, DISPLAY_MODES, EMAIL_NOTE, emailView, failText, field, fmtDateTime, foldList, fromLocalInput, group, hasDrafts, input,
   iotNumberText, KIND_LABELS, lcdPoller, lcdStatusNode, listTitle, messenger, pickPerson, pill, restoreDrafts, rowItem, rowList, runner, saveBar, select,
   showOnce, statusPill, STATUS_LABELS, tabs, tag, wireCreateBox,
 } from './admin-kit.js';
 
+// コメントの印の種類（発表者・運営・ゲスト。09 §7.13）
+const BADGE_KINDS = Object.keys(BADGE_LABELS);
 const $ = (id) => document.getElementById(id);
 const enc = encodeURIComponent;
 const slug = (location.pathname.split('/')[2] || '');
@@ -239,7 +241,8 @@ function renderMembers() {
 function pendingRow(m) {
   return rowItem({
     title: m.nickname,
-    meta: [emailView(m.email, m.emailIdpVerified), m.inviteLabel ? `招待リンク「${m.inviteLabel}」` : null, `申請 ${fmtDateTime(m.requestedAt)}`],
+    meta: [emailView(m.email, m.emailIdpVerified), m.inviteLabel ? `招待リンク「${m.inviteLabel}」` : null,
+      m.guestLinkLabel !== null && m.guestLinkLabel !== undefined ? `ゲスト参加リンク「${m.guestLinkLabel || '名前なし'}」` : null, `申請 ${fmtDateTime(m.requestedAt)}`],
     actions: [
       btn('承認', () => decide(m, 'approve', `${m.nickname} を承認しました。`), 'btn ghost small go'),
       btn('却下', () => decide(m, 'reject', `${m.nickname} を却下しました。`)),
@@ -320,9 +323,30 @@ function blockedRow(m) {
 }
 
 // ===== 招待リンク・ゲスト参加リンク =====
+// ゲスト参加リンクの入口の組み合わせ（リンクごと。03 §7.1）: ゲスト参加（する・しない）× アカウントでの参加（受けない・承認制・自動承認）
+const ENTRANCES = [
+  { value: 'guest', label: 'ゲスト参加だけ', guestEnabled: true, accountMode: 'none' },
+  { value: 'guest+manual', label: 'ゲスト参加＋アカウント（管理者が承認）', guestEnabled: true, accountMode: 'manual' },
+  { value: 'guest+auto', label: 'ゲスト参加＋アカウント（自動で承認）', guestEnabled: true, accountMode: 'auto' },
+  { value: 'manual', label: 'アカウントだけ（管理者が承認）', guestEnabled: false, accountMode: 'manual' },
+  { value: 'auto', label: 'アカウントだけ（自動で承認）', guestEnabled: false, accountMode: 'auto' },
+];
+const entranceOf = (l) => ENTRANCES.find((x) => x.guestEnabled === l.guestEnabled && x.accountMode === l.accountMode) || ENTRANCES[0];
+const entranceOptions = () => ENTRANCES.map((x) => el('option', { text: x.label, attrs: { value: x.value } }));
+const entranceBody = (value) => {
+  const x = ENTRANCES.find((o) => o.value === value) || ENTRANCES[0];
+  return { guestEnabled: x.guestEnabled, accountMode: x.accountMode };
+};
+
 /** リンクの 1 行。使えるリンクは行で写せる（主な操作）。失効は「…」 */
-function linkRow(l, revoke, note) {
+function linkRow(l, revoke, note, { onEntrance = null } = {}) {
   let copy = null;
+  // ゲスト参加リンクの入口: 使えるリンクは行で変えられる。使えなくなったものは文字だけ
+  let entrance = null;
+  if (l.accountMode && l.status === 'active' && onEntrance) {
+    entrance = el('select', { class: 'link-entrance', attrs: { 'aria-label': `${l.label || '名前なし'} の入口` }, on: { change: () => onEntrance(l, entrance.value) } }, entranceOptions());
+    entrance.value = entranceOf(l).value;
+  }
   if (l.status === 'active' && l.url) {
     copy = copyField(l.url);
     copy.classList.add('link-copy');
@@ -335,11 +359,12 @@ function linkRow(l, revoke, note) {
     meta: [
       note || null,
       l.approvalMode ? (l.approvalMode === 'auto' ? '自動で承認' : '管理者が承認') : null,
+      l.accountMode && !entrance ? entranceOf(l).label : null,
       `期限 ${fmtDateTime(l.expiresAt)}`,
       `使った回数 ${l.useCount} / ${l.maxUses ?? '∞'}`,
       l.status === 'active' && !l.url ? 'リンクを表示できません（作り直してください）' : null,
     ],
-    actions: [copy],
+    actions: [entrance, copy],
     more: l.status === 'revoked' ? null : [{ label: '失効させる', danger: true, onClick: () => revoke(l) }],
     attrs: { 'data-link': l.id },
   }), l.id);
@@ -384,6 +409,9 @@ function renderGuests() {
     if (!confirm(`ゲスト参加リンク「${l.label || '名前なし'}」を失効させますか？ このリンクで参加したゲストも使えなくなります。`)) return;
     run(() => api(A(`/guest-links/${l.id}`), { method: 'DELETE' }), '失効させました。');
   };
+  const onEntrance = (l, value) => run(() => api(A(`/guest-links/${l.id}`), { method: 'PATCH', body: entranceBody(value) }), '入口を変えました。');
+  const ent = $('ta-gl-entrance');
+  if (!ent.options.length) ent.replaceChildren(...entranceOptions());
   // 使えるリンクは大会ごとに。使えなくなったものは畳んでおく
   const byEvent = state.events
     .map((e) => ({ e, links: state.guestLinks.filter((l) => l.eventId === e.id && l.status === 'active') }))
@@ -392,7 +420,7 @@ function renderGuests() {
   const eventTitle = (id) => (state.events.find((e) => e.id === id) || {}).title || '—';
   $('ta-guests').replaceChildren(
     ...(byEvent.length
-      ? byEvent.map(({ e, links }) => el('div', { attrs: { 'data-event': e.slug } }, [listTitle(e.title), rowList(links.map((l) => linkRow(l, revoke)))]))
+      ? byEvent.map(({ e, links }) => el('div', { attrs: { 'data-event': e.slug } }, [listTitle(e.title), rowList(links.map((l) => linkRow(l, revoke, null, { onEntrance })))]))
       : [el('p', { class: 'muted', text: old.length ? '使えるゲスト参加リンクはありません。' : 'ゲスト参加リンクはまだありません。' })]),
     ...(old.length ? [fold('guests', `失効・期限切れ（${old.length}）`, rowList(old.map((l) => linkRow(l, revoke, `大会「${eventTitle(l.eventId)}」`))))] : []),
   );
@@ -402,7 +430,7 @@ async function createGuestLink() {
   if (!$('ta-gl-event').value) { say('大会を選んでください（終了した大会には作れません）。'); return; }
   const body = {
     // 期間が空なら送らない（サーバが大会の終わりまでにする。最長 30 日。03 §7）
-    eventId: $('ta-gl-event').value, label: $('ta-gl-label').value.trim(),
+    eventId: $('ta-gl-event').value, label: $('ta-gl-label').value.trim(), ...entranceBody($('ta-gl-entrance').value),
     ...(Number($('ta-gl-days').value) > 0 ? { expiresInDays: Number($('ta-gl-days').value) } : {}),
     ...($('ta-gl-max').value ? { maxUses: Number($('ta-gl-max').value) } : {}),
   };
@@ -414,6 +442,7 @@ async function createGuestLink() {
   if (r) {
     $('ta-gl-label').value = '';
     $('ta-gl-max').value = '';
+    $('ta-gl-entrance').value = ENTRANCES[0].value;
     $('ta-gl-new').open = false;
   }
 }
@@ -677,6 +706,10 @@ function renderSettings() {
   $('ta-set-server').value = def ? def.id : '';
   $('ta-set-video').value = s.settings.viewerVideo === false ? 'off' : 'on';
   $('ta-set-presenter-edit').value = s.settings.presenterEdit === true ? 'on' : 'off';
+  // コメントの印（発表者・運営・ゲスト。大会ごとにも決められる。09 §7.13）
+  for (const k of BADGE_KINDS) $(`ta-set-badge-${k}`).value = (s.settings.commentBadges || {})[k] === true ? 'on' : 'off';
+  // 投稿者の ID を視聴のコメント一覧に出すか（大会ごとにも決められる。モデレーション画面には常に出る。09 §7.14）
+  $('ta-set-author-id').value = s.settings.commentAuthorId === true ? 'on' : 'off';
   // 書きかけの欄は、サーバの値で上書きしない（NG 語の追加などの読み直しで消えない）。書きかけがあれば保存の帯を出したまま
   restoreDrafts($('ta-set-form'));
   $('ta-set-notice').disabled = $('ta-set-notice-default').checked;
@@ -696,6 +729,8 @@ async function saveSettings() {
     streamQuality: $('ta-set-quality').value,
     viewerVideo: $('ta-set-video').value !== 'off',
     presenterEdit: $('ta-set-presenter-edit').value === 'on',
+    commentBadges: Object.fromEntries(BADGE_KINDS.map((k) => [k, $(`ta-set-badge-${k}`).value === 'on'])),
+    commentAuthorId: $('ta-set-author-id').value === 'on',
     ...($('ta-set-server').value ? { defaultMediaServerId: $('ta-set-server').value } : {}),
   };
   return run(async () => {

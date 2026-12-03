@@ -199,6 +199,8 @@ test('テナント設定（注意書き・NG 語の方式・既定の中継サ�
   assert.equal(s0.status, 200);
   assert.deepEqual(s0.body.settings, {
     posterNotice: null, ngWordMode: 'mask', streamQuality: 'standard', mediaDistribution: 'auto', viewerVideo: true, presenterEdit: false,
+    commentBadges: { presenter: false, staff: false, guest: false }, // コメントの印（既定はどれも付けない。09 §7.13）
+    commentAuthorId: false, // 投稿者の ID を視聴の一覧に出すか（既定は出さない。09 §7.14）
   });
   // 使える IoT 番号（発表者モニターの選択肢）。自テナントの分だけ
   await env.su.query('INSERT INTO tenant_iot_numbers (tenant_id, iot_number) VALUES ($1, 901), ($1, 900)', [tA]);

@@ -194,6 +194,8 @@ function livekitRoutes(deps) {
     const m = /^Bearer\s+(.+)$/i.exec(req.get('Authorization') || '');
     const server = m ? await media.registry.findByPreviewKey(m[1].trim()) : null;
     if (!server) throw errors.forbidden();
+    // その機械の状態の報告（メトリクス画面。07 §18.2。古い変換プログラムは載せない。形の違うものは捨てるだけ）
+    if (deps.metrics && req.body && req.body.host) deps.metrics.reportHost(server.id, req.body.host);
     if (!server.usable) throw new ApiError(503, 'MEDIA_SERVER_UNAVAILABLE', 'この中継サーバは停止中です');
     res.json(await media.previewJobs(server));
   }));

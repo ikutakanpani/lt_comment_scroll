@@ -1,7 +1,7 @@
 # v2 API とリアルタイム（契約）
 
 - status: approved
-- updated: 2026-12-01（第 11 版: セキュリティの点検（[../03_security/security_audit.md](../03_security/security_audit.md) §13.1.4）で直したことを反映 — エラーコード（§1）、本人確認と回復リンク（§2.1）、デバイスのキーの再発行・無効化・削除（§2.4）、PIP の画像の上限と送出元の状態（§2.5・§2.7・§4.4・§4.5）、投稿者の鍵は大会ごと（§2.5・§2.10・§4.5）、Socket の回数の制限と切断の理由（§2.10・§4.1・§4.3）。第 10 版（同日）: 点検の結果に合わせて、エラーコードの表（§1）・経路の表（§2）・知らせの宛先（§4.4・§4.5）を今の実装と後の決定にそろえた。第 9 版（2026-11-30）: W9 の管理画面のために足した応答（§2.12）を反映）
+- updated: 2026-12-04（第 12 版: ゲスト参加リンクの入口の組み合わせ（§2.1・§2.2・§2.4）、投稿者の ID とモデレーション用の投稿者の情報（§2.10）。第 11 版（2026-12-01）: セキュリティの点検（[../03_security/security_audit.md](../03_security/security_audit.md) §13.1.4）で直したことを反映 — エラーコード（§1）、本人確認と回復リンク（§2.1）、デバイスのキーの再発行・無効化・削除（§2.4）、PIP の画像の上限と送出元の状態（§2.5・§2.7・§4.4・§4.5）、投稿者の鍵は大会ごと（§2.5・§2.10・§4.5）、Socket の回数の制限と切断の理由（§2.10・§4.1・§4.3）。第 10 版（同日）: 点検の結果に合わせて、エラーコードの表（§1）・経路の表（§2）・知らせの宛先（§4.4・§4.5）を今の実装と後の決定にそろえた。第 9 版（2026-11-30）: W9 の管理画面のために足した応答（§2.12）を反映）
 - related: [04_roles_permissions.md](04_roles_permissions.md)（権限 ID）、[03_accounts_auth.md](03_accounts_auth.md)、[07_media_servers.md](07_media_servers.md)、[08_devices.md](08_devices.md)
 
 ## 1. 共通
@@ -56,7 +56,7 @@
 |---|---|---|---|
 | `POST /api/auth/passkey/options` | — | ログインの options（`flowId`） | 1 |
 | `POST /api/auth/passkey/verify` | — | ログイン → Cookie | 1 |
-| `POST /api/auth/signup/options` | — | 登録開始（招待トークン・メール・ニックネーム・同意）→ パスキー作成の options | 1 |
+| `POST /api/auth/signup/options` | — | 登録開始（招待トークン `invite`、またはアカウントでの参加を受けるゲスト参加リンクのトークン `guestLink`（2026-12-04。[03](03_accounts_auth.md) §7.1）・メール・ニックネーム・同意）→ パスキー作成の options | 1 |
 | `POST /api/auth/signup/complete` | — | パスキー登録 → アカウント・所属・Cookie | 1 |
 | `POST /api/auth/recovery/options`・`/complete` | 回復リンクのトークン | 新しいパスキーの登録（ほかのセッションは失効）。管理者が出したリンクは、使うとき（両方）にも発行のときの条件を確かめ直す。外れていれば 404（「このリンクは使えません」。理由は出さない）で、そのリンクは失効し、監査ログに `recovery.reject` が残る（CLI のリンクは確かめ直さない。2026-12-01。[03](03_accounts_auth.md) §12.2） | 1 |
 | `POST /api/auth/logout` | ログイン | ログアウト（この端末） | 1 |
@@ -85,8 +85,9 @@
 |---|---|---|---|
 | `GET /api/invites/{token}` | — | テナント名・承認方式・種類（参加／発表者: 大会名・演目名）・使えるか | 1（発表者は 2） |
 | `POST /api/invites/{token}/accept` | ログイン | 参加申請（自動承認なら即メンバー）・発表者の招待なら指名 | 1（発表者は 2） |
-| `GET /api/guest-links/{token}` | — | 大会名・テナント名・注意書き・使えるか | 1 |
-| `POST /api/guest-links/{token}/join` | — | ニックネーム → ゲスト Cookie | 1 |
+| `GET /api/guest-links/{token}` | — | 大会名・テナント名・注意書き・使えるか。2026-12-04 から、入口の組み合わせ（`guest`: ゲスト参加を受けるか・`account`: `none`・`manual`・`auto`）と、開いた人の状態（`loggedIn`・`membership`・`me: {nickname}`・`member`・`joined`・`next`・`eventPath`）も返す（[03](03_accounts_auth.md) §7.1） | 1 |
+| `POST /api/guest-links/{token}/join` | — | ニックネーム → ゲスト Cookie（ゲスト参加を受けないリンクは 403） | 1 |
+| `POST /api/guest-links/{token}/accept` | ログイン | ログイン済みの人が、このリンクからテナントに参加する（2026-12-04。自動承認なら即メンバー。応答は `{status, next}`。`next` は有効なら大会ページ・申請中は null。アカウントでの参加を受けないリンクは 403） | 1 |
 | `PATCH /api/guest/me`・`POST /api/guest/leave` | ゲスト | ニックネームの変更・退出 | 1 |
 
 ### 2.3 ポータル・大会の閲覧
@@ -109,7 +110,7 @@
 | `POST /api/t/{tenant}/admin/members/{userId}/recovery-link` | `tenant.recovery`（第 2 段階は再認証） | 回復リンクの発行（表示は 1 回。対象外なら `RECOVERY_NOT_ALLOWED`） | 1 |
 | `POST`・`DELETE /api/t/{tenant}/admin/roles` | `tenant.roles` | テナント管理者・大会管理者の指名・解除 | 1 |
 | `GET`・`POST`・`DELETE /api/t/{tenant}/admin/invites[/{id}]` | `tenant.invites` | 招待リンク（作成時と一覧（再表示）で URL を返す。QR は返さない。管理画面はコピーして渡す。2026-12-01 利用者の判断「実態に合わせる」。[03](03_accounts_auth.md) §1） | 1 |
-| `GET`・`POST`・`DELETE /api/t/{tenant}/admin/guest-links[/{id}]` | `tenant.guest_links` | ゲスト参加リンク（一覧は `?eventId=` で大会を絞れる。招待リンクと同じく URL だけを返す。会場の画面に出す参加 QR は別の機能。§2.5 の `qr-link`・§4.5 の `track:join`） | 1 |
+| `GET`・`POST`・`PATCH`・`DELETE /api/t/{tenant}/admin/guest-links[/{id}]` | `tenant.guest_links` | ゲスト参加リンク（2026-12-04: 作成と `PATCH` で入口の組み合わせ `guestEnabled`・`accountMode` を決める・変える。一覧にも返す。[03](03_accounts_auth.md) §7.1。一覧は `?eventId=` で大会を絞れる。招待リンクと同じく URL だけを返す。会場の画面に出す参加 QR は別の機能。§2.5 の `qr-link`・§4.5 の `track:join`） | 1 |
 | `GET`・`POST`・`PATCH`・`DELETE /api/t/{tenant}/admin/devices[/{id}]` | `tenant.devices` | デバイスの台帳。無効化（`PATCH` の `status: disabled`）と削除は、すでに出したものにも効かせる: キオスクはセッションを失効して開いている画面を切り、NanoKVM はホームの中継サーバの部屋 `lt-dev-<code>` から外し、オーバーレイ送出は前に送られた画像を消す（2026-12-01。中継サーバに届かないときは記録して、操作は成功させる）。NanoKVM の無効化（`PATCH`）と削除の応答には、中継サーバの部屋から外せたかの `kicked`（true＝届いた、false＝届かなかった・待つ上限 `DEVICE_KICK_WAIT_MS` に間に合わなかった）を足す（`{device, kicked}`・`{ok, kicked}`。外す依頼をしないときは載せない。残った接続は 1 分ごとの照合が外す。[08](08_devices.md) §6） | 1 |
 | `POST /api/t/{tenant}/admin/devices/{id}/key` | `tenant.devices` | キーの発行・再発行（平文はこの応答だけ）。再発行（前のキーが有るとき）は、無効化と同じく、キオスクの画面を切り、NanoKVM を中継サーバの部屋から外し、オーバーレイ送出の前の画像を消す（2026-12-01。初めての発行では何も切らない）。応答は `{key, kioskUrl?（キオスク）, kicked?（NanoKVM の再発行。無効化と同じ意味）}` | 1 |
 | `PUT`・`DELETE /api/t/{tenant}/admin/devices/{id}/events/{eventId}` | `tenant.devices` | 入力デバイスの括り付け・解除 | 1 |
@@ -166,7 +167,7 @@
 | `GET /api/overlay/state` | デバイスキー（オーバーレイ送出）・CORS | 送信の結果の確かめ `{ok, hasImage, version, imageUrl, tracks: [{trackId, x, y, w, h, lockGeometry}], overlay}`（v1 の `GET /api/events/{slug}/overlay` の代わり。v2 の画像はデバイスに付くので、パスと認証は v1 と変えた。2026-12-01） |
 | `GET /api/overlay/image.webp?v=` | 同 | このデバイスのいまの画像（無ければ 404・同じ版の再取得は 304。v1 の `…/overlay.webp` の代わり。2026-12-01） |
 | `POST /api/livekit/device-token` | デバイスキー（NanoKVM。`X-Device-Key` か本文の `{deviceId, key}`） | ホームの中継サーバの `{url, roomId, room, publishAudio, token, deviceId}`（v1 の形＋`room`）。トークンには、参加者の metadata としてキーの世代 `{"keyGen": …}` を入れる（応答の形と有効期間の 6 時間は変えない。2026-12-01。[08](08_devices.md) §8） |
-| `POST /api/livekit/preview-jobs` | サービスキー（中継サーバごと。`Authorization: Bearer`） | その中継サーバの変換ジョブ（v1 の形。知らないキーは 403、停止中のサーバは 503） |
+| `POST /api/livekit/preview-jobs` | サービスキー（中継サーバごと。`Authorization: Bearer`） | その中継サーバの変換ジョブ（v1 の形。知らないキーは 403、停止中のサーバは 503）。本文に `host`（その機械の CPU・メモリ・ネットワーク）があれば、メトリクス画面用に覚える（2026-12-03。[07](07_media_servers.md) §18.2） |
 | `POST /api/livekit/webhook` | LiveKit の署名（`iss`＝中継サーバの API Key） | 配信状態（200 か 401 だけ。本文が 64 KB を超えたら 413。§1）。NanoKVM の部屋への入室（`participant_joined`）では、トークンのキーの世代を確かめ、今のキーのものでなければ部屋から外す（応答は待たせない。2026-12-01。[07](07_media_servers.md) §7） |
 | `GET /healthz` | — | 死活（DB に接続できるか）。**実装済み（W11）**: `ltcs_app` で `SELECT 1`（2 秒で打ち切り）→ `200 {status: "ok", db: "ok"}` ／ `503 {status: "error", db: "error"}`（理由はログだけ）。`Cache-Control: no-store`。ログイン・静的ファイルより前に置く |
 | `GET /metrics`（第 2 段階） | `Authorization: Bearer <METRICS_TOKEN>` | Prometheus のテキスト形式（§5） |
@@ -180,6 +181,7 @@
 | `GET`・`POST`・`PATCH`・`DELETE /api/sys/media-servers[/{id}]` | `sys.media_servers` | 中継サーバ（秘密は書くだけ・表示しない） | 1 |
 | `POST /api/sys/media-servers/{id}/test` | `sys.media_servers` | 疎通確認（RoomService の一覧取得） | 1 |
 | `POST /api/sys/media-servers/{id}/preview-key` | `sys.media_servers` | 縮小変換のサービスキーの発行（表示は 1 回。前のキーは無効。W7） | 1 |
+| `GET /api/sys/metrics` | `sys.metrics` | サーバの状態（LT サーバと中継サーバの、いまの値と直近 1 時間の推移。メモリにだけ持つ。2026-12-03。[07](07_media_servers.md) §18.3） | 1 |
 | `PUT /api/sys/tenants/{id}/media-servers` | `sys.media_servers` | テナントが使えるサーバと既定 | 1 |
 | `PUT /api/sys/tenants/{id}/iot-numbers` | `sys.iot_numbers` | テナントが使える IoT 番号 | 1 |
 | `GET`・`PATCH /api/sys/users[/{id}]` | `sys.users` | アカウントの一覧・停止・再開 | 1 |
@@ -223,6 +225,12 @@
 
 決めたこと・明確にしたこと:
 
+- **投稿者の ID と、モデレーション用の投稿者の情報**（2026-12-04。[09](09_portal_pwa.md) §7.14）: ID は画面が `author` から作る（先頭 4 バイトの 16 進 8 文字）ので、コメントの形は変えていない。足したもの:
+  - `program:join` の応答に `showAuthorId`（視聴の一覧に ID を出すか。設定 `commentAuthorId` の実効の値）。大会の管理の取得（`GET …/manage`）に、テナントの値 `tenantCommentAuthorId`。
+  - `GET …/programs/{id}/comments?all=1`（`event.moderate`）の応答に `authors`: `{投稿者の鍵: {kind: "user"|"guest", email, emailVerified, emailMasked}}`。メールは、テナント管理者（`tenant.members`）には全部、ほかのモデレーターには一部を伏せた形で、`emailMasked` がその印。
+  - `GET /api/t/{tenant}/e/{event}/comments/{id}/author`（`event.moderate`）: コメント 1 件の投稿者（`{author: {key, kind, email, emailVerified, emailMasked}}`。投稿者の無いコメントは `{author: null}`）。開いた後に届いたコメントの投稿者を、モデレーション画面が引く。
+  - 参加者へ送るコメント・一覧（`all` なし）には、メールアドレスも種類も載せない。
+- **コメントの印**（2026-12-03。[09](09_portal_pwa.md) §7.13）: 画面へ送るコメント（`program:join`・コメントの一覧・`comment:new`・`comment:update`・投影の中のコメント）に `badge`（`"presenter"`・`"staff"`・`"guest"`・`null`）を入れる。サーバが、その時点の役割と設定（`commentBadges`。テナントの設定 `PATCH …/admin/settings` と、大会の設定 `PATCH …/manage` の `settings`）から決める。誰がどの役割かは送らない。大会の管理の取得（`GET …/manage`）に、テナントの値 `tenantCommentBadges` を足した。
 - **投稿者の鍵**: 画面へ送るコメントに利用者・ゲストの ID は入れない。代わりに `author`（マスターキーの HMAC の先頭 16 文字。v1 から移したコメント・退会した人のものは別の値か null）を入れ、本人の画面は `program:join` の応答・コメントの一覧の `me.author` と比べて編集・削除のボタンを出す。
   - **投稿者の鍵は大会ごと**（2026-12-01 の点検で直した）。`author` と `me.author` は、マスターキーの HMAC（用途 `comment_author`）へ「大会の ID | 主体の鍵（`u:`利用者の ID・`g:`ゲストの ID・`l:`v1 の投稿者）」を入れた値の先頭 12 バイト（base64url で 16 文字）。同じ大会の中では演目をまたいで同じ人の鍵は同じで、別の大会・別のテナントでは違う値になる。
   - 理由: 入力が利用者の ID だけだったので、2 つの大会を見られる人が、名前を変えた後の投稿や別のテナントでの投稿を同じ人のものだと突き合わせられた。鍵の目的は、本人の画面が自分の投稿に編集・削除を出すことだけ。

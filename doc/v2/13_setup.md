@@ -100,7 +100,7 @@ DATABASE_OWNER_URL=postgres://ltcs_owner:<OWNER_PW>@127.0.0.1:5432/ltcs
 
 ```bash
 sudo ltcs migrate            # 表を作る。「完了: 5 件を適用しました」
-sudo ltcs migrate --check    # 「最新です（版 5）」
+sudo ltcs migrate --check    # 「最新です（版 6）」
 ```
 
 ## 5. 起動
@@ -204,6 +204,7 @@ sudo ltcs media-server allow SFU1 --tenant demo --default     # テナントに�
 
 - **`allow … --default` を忘れると、そのテナントでは演目を作れない**（「中継サーバが割り当てられていません」）。テナントを足すたびに行う（画面なら「サーバ管理」→ テナントの「設定」）。
 - 一括プレビュー（会場コントロール）を使うなら、中継サーバの機械に縮小変換を入れる: [`preview-transcoder/README.md`](../../preview-transcoder/README.md)（変換キーは `sudo ltcs media-server preview-key SFU1`）。入れなくても配信・視聴は動く。
+- 縮小変換を入れると、その機械の CPU・メモリ・ネットワークも LT へ報告され、「サーバ管理」→「メトリクス」に出る（[07](07_media_servers.md) §18。入れていない中継サーバは、接続数だけ出る）。
 - 互換モード（WebCodecs の送出を受ける別のプログラム）は、このリポジトリには含まない。受け口が無ければ `--fallback-url` は付けない（発表ページに切替が出ないだけ）。
 - 2 台目以降の足し方と容量の目安は [07](07_media_servers.md) §13。
 

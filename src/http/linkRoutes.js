@@ -3,8 +3,10 @@
 // 招待リンク・ゲスト参加リンク・ゲスト本人の操作。仕様: doc/v2/06_api_realtime.md §2.2、03_accounts_auth.md §3.3・§5・§7
 //   GET  /api/invites/{token}              テナント名・承認方式・使えるか（使えなければ 404「このリンクは使えません」）
 //   POST /api/invites/{token}/accept       ログイン済みの人の参加申請（自動承認なら即メンバー）
-//   GET  /api/guest-links/{token}          大会名・テナント名・注意書き
-//   POST /api/guest-links/{token}/join     ニックネーム → ゲスト Cookie
+//   GET  /api/guest-links/{token}          大会名・テナント名・注意書き・入口の組み合わせ（ゲスト参加・アカウントでの参加）
+//   POST /api/guest-links/{token}/join     ニックネーム → ゲスト Cookie（ゲスト参加を受けるリンクだけ）
+//   POST /api/guest-links/{token}/accept   ログイン済みの人が、このリンクからテナントに参加する（アカウントでの参加を受けるリンクだけ。
+//                                          自動承認なら即メンバー。03 §7.1）
 //   PATCH /api/guest/me・POST /api/guest/leave
 //   リンクの種類・状態は区別して返さない（失効・期限切れ・使い切り・下書きの大会は、すべて同じ 404）。
 
@@ -12,7 +14,9 @@ const express = require('express');
 const { asyncHandler, errors } = require('./errors');
 const { withSystem } = require('../db/context');
 const { findUsableInvite, joinWithInvite } = require('../auth/invites');
-const { findUsableGuestLink, joinAsGuest, renameGuest, revokeGuest, posterNotice } = require('../auth/guests');
+const {
+  findUsableGuestLink, joinAsGuest, joinWithGuestLink, eventPathOf, renameGuest, revokeGuest, posterNotice,
+} = require('../auth/guests');
 const { requireUser, requireGuest } = require('../auth/middleware');
 const { NAMES, setCookie, clearCookie } = require('../auth/cookies');
 const { normalizeNickname } = require('../auth/validate');
@@ -68,17 +72,48 @@ function linkRoutes({ pools, limiter, bus }) {
   router.get('/guest-links/:token', limiter.middleware('linkCheck'), asyncHandler(async (req, res) => {
     const link = await findUsableGuestLink(sq, req.params.token);
     if (!link) throw errors.linkUnavailable();
-    const eventPath = `/t/${link.tenant_slug}/${link.event_slug}`;
-    const member = req.auth ? (await membershipOf(sq, link.tenant_id, req.auth.user.id)) === 'active' : false;
+    const eventPath = eventPathOf(link);
+    const membership = req.auth ? await membershipOf(sq, link.tenant_id, req.auth.user.id) : null;
+    const member = membership === 'active';
     const joined = !!req.guest && req.guest.eventId === link.event_id;
     res.json({
       tenant: { name: link.tenant_name },
       event: { title: link.event_title, ended: link.event_status === 'archived' },
       notice: await posterNotice(sq, link),
+      // 入口の組み合わせ（リンクごと。03 §7.1）: ゲスト参加を受けるか、アカウントでの参加（none・manual・auto）
+      guest: link.guest_enabled,
+      account: link.account_mode,
+      loggedIn: !!req.auth,
+      membership, // ログイン済みのときの、そのテナントでの状態（無ければ null）
+      // ログイン中のアカウント（本人にだけ返す。共用の端末で別の人のまま参加しないよう、画面に出す）
+      me: req.auth ? { nickname: req.auth.user.nickname } : null,
       member, // ログイン済みのメンバーはゲストにせず大会ページへ
       joined, // このブラウザはすでにこの大会のゲスト
-      next: member || joined ? eventPath : null,
+      // 行き先: メンバーは大会ページ。参加済みのゲストも大会ページ（アカウントでの参加を受けるリンクでは、ゲストのまま
+      // 登録・ログインへ進めるよう、画面に残す）
+      next: member || (joined && link.account_mode === 'none') ? eventPath : null,
+      eventPath: joined ? eventPath : null,
     });
+  }));
+
+  router.post('/guest-links/:token/accept', requireUser, limiter.middleware('linkCheck'), asyncHandler(async (req, res) => {
+    const user = req.auth.user;
+    const out = await withSystem(sys, async (q) => {
+      const link = await findUsableGuestLink(q, req.params.token, { forUpdate: true });
+      if (!link) throw errors.linkUnavailable();
+      const joined = await joinWithGuestLink(q, link, user.id);
+      if (joined.changed) {
+        await record(q, {
+          tenantId: link.tenant_id, actor: actors.user(user), action: joined.status === 'active' ? 'member.join' : 'member.request',
+          targetType: 'user', targetId: user.id, details: { guestLinkId: link.id }, ip: req.ip,
+        });
+      }
+      if (joined.status === 'active') await q('UPDATE users SET last_tenant_id = $2 WHERE id = $1', [user.id, link.tenant_id]);
+      return { link, joined };
+    });
+    if (out.joined.changed) bus.emit('membership.changed', { tenantId: out.link.tenant_id, userId: user.id });
+    // 有効なら大会ページへ。申請中は画面に残る（ゲスト参加を受けるリンクなら、承認を待つ間はゲストで入れる）
+    res.json({ status: out.joined.status, next: out.joined.status === 'active' ? eventPathOf(out.link) : null });
   }));
 
   router.post('/guest-links/:token/join', limiter.middleware('guestJoin'), asyncHandler(async (req, res) => {
@@ -86,11 +121,12 @@ function linkRoutes({ pools, limiter, bus }) {
     const out = await withSystem(sys, async (q) => {
       const link = await findUsableGuestLink(q, req.params.token, { forUpdate: true });
       if (!link) throw errors.linkUnavailable();
-      const next = `/t/${link.tenant_slug}/${link.event_slug}`;
+      const next = eventPathOf(link);
       if (req.auth && (await membershipOf(q, link.tenant_id, req.auth.user.id)) === 'active') return { next, member: true };
       if (req.guest && req.guest.eventId === link.event_id) {
         return { next, guest: { id: req.guest.id, nickname: req.guest.nickname } };
       }
+      if (!link.guest_enabled) throw errors.forbidden('このリンクからは、ゲストとして参加できません');
       const n = normalizeNickname(nickname);
       const details = {};
       if (!n) details.nickname = '1〜32 文字';

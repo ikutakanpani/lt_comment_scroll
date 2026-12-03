@@ -26,7 +26,10 @@ const say = messenger($('em-msg'));
 const state = { d: null, devices: [], ngWords: [], socket: null, open: new Set(), addOpen: new Set(), timer: null };
 // 書きかけを保つ欄（大会の情報）。保存できたら忘れる。会場 QR（em-qr）も同じ帯で保存する
 const INFO_DRAFTS = ['em-ev-title', 'em-ev-starts', 'em-ev-ends', 'em-ev-tz', 'em-ev-desc', 'em-ev-notice', 'em-ev-notice-inherit', 'em-ev-ng',
-  'em-ev-quality', 'em-ev-server', 'em-ev-video', 'em-ev-presenter-edit'];
+  'em-ev-quality', 'em-ev-server', 'em-ev-video', 'em-ev-presenter-edit', 'em-ev-badge-presenter', 'em-ev-badge-staff', 'em-ev-badge-guest', 'em-ev-author-id'];
+// コメントの印の種類（発表者・運営・ゲスト。09 §7.13）
+const BADGE_KINDS = ['presenter', 'staff', 'guest'];
+const badgeLabel = (v) => (v ? '付ける' : '付けない');
 const infoDirty = () => hasDrafts('em-ev-') || hasDrafts('em-qr');
 let infoBar = null; // 大会の情報の「変更があります［保存］［元に戻す］」
 let lcd = null; // 発表者モニターの状態の取り直し（5 秒ごと。文言だけを書き換える）
@@ -132,6 +135,24 @@ function renderInfo() {
     el('option', { text: editLabel(false), attrs: { value: 'off' } }),
   );
   $('em-ev-presenter-edit').value = videoValue(s.presenterEdit);
+  // コメントの印: 種類ごとに テナントに従う / 付ける / 付けない
+  for (const k of BADGE_KINDS) {
+    const tenantOn = (state.d.tenantCommentBadges || {})[k] === true;
+    $(`em-ev-badge-${k}`).replaceChildren(
+      el('option', { text: `テナントに従う（いまは${badgeLabel(tenantOn)}）`, attrs: { value: '' } }),
+      el('option', { text: badgeLabel(true), attrs: { value: 'on' } }),
+      el('option', { text: badgeLabel(false), attrs: { value: 'off' } }),
+    );
+    $(`em-ev-badge-${k}`).value = videoValue((s.commentBadges || {})[k]);
+  }
+  // 投稿者の ID（視聴のコメント一覧に出すか。09 §7.14）: テナントに従う / 出す / 出さない
+  const idLabel = (on) => (on ? '出す' : '出さない');
+  $('em-ev-author-id').replaceChildren(
+    el('option', { text: `テナントに従う（いまは${idLabel(state.d.tenantCommentAuthorId === true)}）`, attrs: { value: '' } }),
+    el('option', { text: idLabel(true), attrs: { value: 'on' } }),
+    el('option', { text: idLabel(false), attrs: { value: 'off' } }),
+  );
+  $('em-ev-author-id').value = videoValue(s.commentAuthorId);
   // 会場 QR: 使えるリンク（と、いま選んでいるリンク）
   const links = guestLinks.filter((l) => l.usable || l.id === event.qrGuestLinkId);
   $('em-qr').replaceChildren(el('option', { text: 'なし（大会ページの URL。ログインが要る）', attrs: { value: '' } }),
@@ -170,6 +191,8 @@ async function saveInfo() {
             posterNotice: inherit ? null : v('em-ev-notice'), ngWordMode: v('em-ev-ng') || null, streamQuality: v('em-ev-quality') || null,
             viewerVideo: videoInput(v('em-ev-video')),
             presenterEdit: videoInput(v('em-ev-presenter-edit')),
+            commentBadges: Object.fromEntries(BADGE_KINDS.map((k) => [k, videoInput(v(`em-ev-badge-${k}`))])),
+            commentAuthorId: videoInput(v('em-ev-author-id')),
           },
           defaultMediaServerId: v('em-ev-server') || null,
         },

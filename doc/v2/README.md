@@ -34,7 +34,7 @@
 | 02 | [02_architecture.md](02_architecture.md) | 全体構成・技術選定・配置・URL 体系・画面一覧・設定の置き場所 |
 | 03 | [03_accounts_auth.md](03_accounts_auth.md) | アカウント・パスキー・外部 SSO・招待・ゲスト・セッション・回復・CLI |
 | 04 | [04_roles_permissions.md](04_roles_permissions.md) | ロールの定義・権限マトリクス・判定方式 |
-| 05 | [05_database.md](05_database.md) | DB 選定・DDL 全文（第 1・第 2 段階の表と、利用開始の後に足した列。マイグレーションは 0001〜0005）・テナント分離（RLS）・バックアップ |
+| 05 | [05_database.md](05_database.md) | DB 選定・DDL 全文（第 1・第 2 段階の表と、利用開始の後に足した列。マイグレーションは 0001〜0006）・テナント分離（RLS）・バックアップ |
 | 06 | [06_api_realtime.md](06_api_realtime.md) | REST API・Socket.IO の契約・v1 との対応 |
 | 07 | [07_media_servers.md](07_media_servers.md) | WebRTC 中継サーバ（LiveKit）の複数化と演目単位の割当・振り分け |
 | 08 | [08_devices.md](08_devices.md) | デバイス管理（入力・出力の括り付け規則・キー・キオスク・液晶） |

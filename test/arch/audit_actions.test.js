@@ -35,7 +35,7 @@ const REQUIRED = {
   'サーバ管理者の昇格・解除（CLI）': ['user.promote', 'user.demote'],
   '参加申請の除名・自動の却下・脱退': ['member.remove', 'member.auto_reject', 'member.leave'],
   '招待リンク': ['invite.create', 'invite.revoke'],
-  'ゲスト参加リンク': ['guest_link.create', 'guest_link.revoke'],
+  'ゲスト参加リンク': ['guest_link.create', 'guest_link.update', 'guest_link.revoke'],
   'デバイス': ['device.create', 'device.update', 'device.delete', 'device.key', 'device.bind', 'device.unbind', 'device.assign', 'device.unassign', 'device.output'],
   '大会の作成・公開・終了・削除・情報': ['event.create', 'event.status', 'event.delete', 'event.update'],
   'テナント設定・NG 語': ['tenant.settings', 'ng_word.add', 'ng_word.remove'],

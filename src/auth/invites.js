@@ -131,14 +131,15 @@ async function findUsableInviteById(q, inviteId, { forUpdate = false } = {}) {
 }
 
 /**
- * 招待で参加する（所属を作る・却下から申請し直す）。invite は FOR UPDATE で引いたもの。
+ * テナントに参加する（所属を作る・却下から申請し直す）。招待リンクとゲスト参加リンク（アカウントでの参加）で共通。
+ *   有効・申請中ならそのまま（changed: false）。参加禁止は断る。
+ * @param {{tenantId: string, userId: string, status: 'active'|'pending', inviteId?: string|null, guestLinkId?: string|null}} o
  * @returns {Promise<{status: 'active'|'pending', changed: boolean}>}
  */
-async function joinWithInvite(q, invite, userId) {
-  const status = invite.approval_mode === 'auto' ? 'active' : 'pending';
+async function joinTenant(q, { tenantId, userId, status, inviteId = null, guestLinkId = null }) {
   const cur = await q(
     'SELECT status FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2 FOR UPDATE',
-    [invite.tenant_id, userId],
+    [tenantId, userId],
   );
   if (cur.rowCount) {
     const now = cur.rows[0].status;
@@ -147,23 +148,33 @@ async function joinWithInvite(q, invite, userId) {
     // 却下 → 申請し直し
     await q(
       `UPDATE tenant_memberships
-          SET status = $3, invite_id = $4, requested_at = now(),
+          SET status = $3, invite_id = $4, guest_link_id = $5, requested_at = now(),
               decided_at = CASE WHEN $3 = 'active' THEN now() END, decided_by = NULL
         WHERE tenant_id = $1 AND user_id = $2`,
-      [invite.tenant_id, userId, status, invite.id],
+      [tenantId, userId, status, inviteId, guestLinkId],
     );
   } else {
     await q(
-      `INSERT INTO tenant_memberships (tenant_id, user_id, status, invite_id, decided_at)
-       VALUES ($1, $2, $3, $4, CASE WHEN $3 = 'active' THEN now() END)`,
-      [invite.tenant_id, userId, status, invite.id],
+      `INSERT INTO tenant_memberships (tenant_id, user_id, status, invite_id, guest_link_id, decided_at)
+       VALUES ($1, $2, $3, $4, $5, CASE WHEN $3 = 'active' THEN now() END)`,
+      [tenantId, userId, status, inviteId, guestLinkId],
     );
   }
-  await q('UPDATE invites SET use_count = use_count + 1 WHERE id = $1', [invite.id]);
   return { status, changed: true };
 }
 
+/**
+ * 招待で参加する（所属を作る・却下から申請し直す）。invite は FOR UPDATE で引いたもの。
+ * @returns {Promise<{status: 'active'|'pending', changed: boolean}>}
+ */
+async function joinWithInvite(q, invite, userId) {
+  const status = invite.approval_mode === 'auto' ? 'active' : 'pending';
+  const out = await joinTenant(q, { tenantId: invite.tenant_id, userId, status, inviteId: invite.id });
+  if (out.changed) await q('UPDATE invites SET use_count = use_count + 1 WHERE id = $1', [invite.id]);
+  return out;
+}
+
 module.exports = {
-  createInvite, listInvites, revokeInvite, describeInvite, findUsableInvite, findUsableInviteById, joinWithInvite,
+  createInvite, listInvites, revokeInvite, describeInvite, findUsableInvite, findUsableInviteById, joinWithInvite, joinTenant,
   inviteUrl, resolveExpiry, resolveMaxUses, DEFAULT_DAYS, MAX_DAYS,
 };

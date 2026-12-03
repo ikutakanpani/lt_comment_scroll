@@ -20,6 +20,7 @@ const { attachSocketAuth } = require('../../src/realtime/auth');
 const { createRealtime } = require('../../src/realtime/index');
 const { createOverlayImages } = require('../../src/services/overlayImages');
 const { createMedia } = require('../../src/media');
+const { createMetrics } = require('../../src/services/metrics');
 
 const ORIGIN = 'https://lt.example.test';
 const nodeFetch = globalThis.fetch; // 画面の試験（helpers/ui.js）が大域の fetch を差し替えても、こちらは本物を使う
@@ -37,10 +38,11 @@ const RP_ID = 'lt.example.test';
  *     主体ごとの接続の数の上限 maxPerPrincipal）。
  *   overlayOpts: PIP の画像の置き場所の設定（services/overlayImages.js。保持する合計の上限 totalMaxBytes）。
  *   cfg: 設定（src/config.js の形）の上書き（例: { media: { kickWaitMs: 200 } }）。
+ *   metricsOpts: サーバの状態の採取（services/metrics.js）の設定の上書き（os・now などの差し替え）。
  */
 async function startTestApp({
   socket = false, extend, live, realtimeOpts = {}, mediaOpts = {}, pages = false, ssoOverrides = null, socketAuthOpts = {},
-  overlayOpts = {}, cfg: cfgOpts = {},
+  overlayOpts = {}, cfg: cfgOpts = {}, metricsOpts = {},
 } = {}) {
   const cluster = await startCluster();
   const db = await createDatabase(cluster.superUrl);
@@ -68,6 +70,12 @@ async function startTestApp({
     } : {}),
   };
   await media.start();
+  // サーバの状態（メトリクス画面。07 §18）。自動では採らない（stepMs: 0。試験が env.metrics.sample() を呼ぶ）
+  let connectionCounts = () => ({ total: 0, user: 0, guest: 0, device: 0 });
+  deps.metrics = createMetrics({
+    registry: media.registry, health: media.sync.health, liveCount: media.liveState.liveCount, countRooms: media.countRooms,
+    connections: () => connectionCounts(), log, stepMs: 0, ...metricsOpts,
+  });
   const app = createApp({ ...deps, extend });
   const server = http.createServer(app);
   let io = null;
@@ -77,6 +85,7 @@ async function startTestApp({
     io = new IoServer(server);
     socketAuth = attachSocketAuth(io, { pools, bus: deps.bus, csrf: app.locals.csrf, log: deps.log, opts: socketAuthOpts });
     realtime = createRealtime({ ...deps, io, socketAuth, opts: realtimeOpts });
+    connectionCounts = socketAuth.connectionCounts;
   }
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -96,6 +105,7 @@ async function startTestApp({
     sys: (text, params) => pools.system.query(text, params),
     client: (opts) => new TestClient(base, opts),
     media,
+    metrics: deps.metrics,
     async stop() {
       media.stop();
       if (realtime) realtime.close();

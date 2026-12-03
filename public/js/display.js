@@ -3,7 +3,7 @@
 //   演目指定   /t/{tenant}/{event}/p/{program}/display  … その演目だけ（v1 の部屋固定）
 // 参加 QR はトラックごと（会場コントロール・Stream Deck で切替）。中身はサーバが決める URL（会場 QR 用の
 // ゲスト参加リンク、無ければ大会ページ）。流れるコメント・投影はこの要素を避けない（重なりの回避はしない方針）。
-import { applyTheme, connectSocket, el, getTheme, keepScreenOn, pageContext, REACTIONS, timeOf } from './common.js';
+import { applyTheme, badgeOf, connectSocket, el, getTheme, keepScreenOn, pageContext, REACTIONS, timeOf } from './common.js';
 import { createProjection } from './projection.js';
 import { followStage } from './stage-follow.js';
 import qrcode from './qrcode.mjs';
@@ -120,7 +120,7 @@ function buildReacts(reactions) {
 
 function renderMessage(c) {
   const node = el('div', { class: 'd-msg', attrs: { 'data-id': c.id, 'data-t': String(timeOf(c.createdAt)) } }, [
-    el('span', { class: 'd-name', text: c.displayName + '：' }),
+    el('span', { class: 'd-name' }, [c.displayName, badgeOf(c), '：']),
     el('span', { class: 'd-body', text: c.body }),
   ]);
   const reacts = buildReacts(c.reactions);

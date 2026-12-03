@@ -15,11 +15,13 @@ async function listMembers(q, { status } = {}) {
   if (status !== undefined && !STATUSES.includes(status)) throw errors.validation({ status: STATUSES.join('・') });
   const r = await q(
     `SELECT m.user_id, m.status, m.requested_at, m.decided_at, u.nickname, u.email, u.email_idp_verified, i.label AS invite_label,
+            gl.label AS guest_link_label, (m.guest_link_id IS NOT NULL) AS via_guest_link,
             COALESCE((SELECT json_agg(json_build_object('role', r.role, 'eventId', r.event_id, 'programId', r.program_id) ORDER BY r.role)
                         FROM role_assignments r WHERE r.tenant_id = m.tenant_id AND r.user_id = m.user_id), '[]') AS roles
        FROM tenant_memberships m
        JOIN users u ON u.id = m.user_id
        LEFT JOIN invites i ON i.id = m.invite_id
+       LEFT JOIN guest_links gl ON gl.id = m.guest_link_id
       WHERE ($1::text IS NULL OR m.status = $1)
       ORDER BY (m.status = 'pending') DESC, m.requested_at DESC`,
     [status ?? null],
@@ -34,6 +36,8 @@ async function listMembers(q, { status } = {}) {
     requestedAt: x.requested_at,
     decidedAt: x.decided_at,
     inviteLabel: x.invite_label,
+    // ゲスト参加リンクから参加した人（03 §7.1）。名前の無いリンクは空文字、リンク経由でなければ null
+    guestLinkLabel: x.via_guest_link ? (x.guest_link_label || '') : null,
     roles: x.roles,
   }));
 }

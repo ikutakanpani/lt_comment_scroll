@@ -1414,3 +1414,33 @@ details.create-box[open] > summary { margin-bottom: 10px; }
 /* ログインのカードの画像の決まり（.center-card img: 中央・下に余白）を、SSO のロゴには当てない */
 .btn.sso img { margin: 0; border-radius: 0; display: block; }
 .center-card .sso-badge { margin: 0; border-radius: 999px; }
+
+/* ---- コメントの印（発表者・運営・ゲスト。名前の横の小さな札。09 §7.13）----
+   文字で種類を示す（色だけに頼らない）。どの背景（明るい・暗い・会場のスクリーン）でも読めるよう、塗りつぶしに白い文字。
+   大きさは隣の名前に合わせる（em）。 */
+.c-badge {
+  display: inline-block; flex: none; font-size: 0.72em; font-weight: 700; line-height: 1.5; white-space: nowrap;
+  padding: 0 0.55em; margin: 0 0.15em 0 0.4em; border-radius: 999px; vertical-align: 0.12em; color: #fff;
+}
+.c-badge-presenter { background: #2b62d9; }
+.c-badge-staff { background: #0b7a53; }
+.c-badge-guest { background: #5b6588; }
+.msg .meta .c-badge { margin: 0; align-self: center; font-size: 10.5px; }
+.mod-head .c-badge { margin: 0; font-size: 11px; }
+
+/* ---- 投稿者の ID（大会ごとの短い ID。09 §7.14）とモデレーション画面の投稿者の情報 ---- */
+.c-aid {
+  flex: none; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85em;
+  color: var(--text-dim); white-space: nowrap; user-select: all;
+}
+.msg .meta .c-aid { font-size: 10.5px; }
+.mod-head .c-aid { font-size: 12px; }
+.mod-email { font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; min-width: 0; }
+.mod-email-ok { font-size: 12px; font-weight: 700; color: var(--ok, #0b7a53); margin-left: -4px; }
+
+/* ---- 入口の画面（招待・ゲスト参加リンク）の小見出しと、ゲスト参加リンクの「ログイン／アカウントを作る」（03 §7.1）---- */
+.center-card h2 { font-size: 17px; margin: 24px 0 10px; }
+.center-card h2 small { font-size: 13px; font-weight: 400; color: var(--text-dim); }
+.center-card h3 { font-size: 15px; margin: 18px 0 8px; }
+.entrance-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.signup-body { margin-top: 14px; }

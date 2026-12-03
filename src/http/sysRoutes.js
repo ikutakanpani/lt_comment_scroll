@@ -6,7 +6,7 @@
 //   中継サーバを変えたら media_servers.changed を流す（メモリの台帳を読み直す。src/media/）。
 
 const express = require('express');
-const { asyncHandler, errors } = require('./errors');
+const { asyncHandler, errors, ApiError } = require('./errors');
 const { withSystem, UUID_RE } = require('../db/context');
 const { record, actors } = require('../services/audit');
 const tenants = require('../domain/tenants');
@@ -191,6 +191,13 @@ function sysRoutes(deps) {
     });
     res.json({ ok: true });
   }));
+
+  // ===== サーバの状態（メトリクス画面。07 §18。メモリに持っている、いまの値と直近 1 時間の推移）=====
+  router.get('/metrics', perm('sys.metrics'), (req, res) => {
+    if (!deps.metrics) throw new ApiError(503, 'METRICS_UNAVAILABLE', 'サーバの状態を採っていません');
+    res.set('Cache-Control', 'no-store');
+    res.json(deps.metrics.snapshot());
+  });
 
   // ===== 中継サーバ =====
   router.get('/media-servers', perm('sys.media_servers'), asyncHandler(async (req, res) => {

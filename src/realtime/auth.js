@@ -357,6 +357,20 @@ function attachSocketAuth(io, { pools, bus, csrf, log = console, opts = {} }) {
       return first;
     },
     counts: () => ({ sessions: bySession.size, users: byUser.size, guests: byGuest.size, devices: byDevice.size, tenants: byTenant.size }),
+    /**
+     * 開いている接続の数（メトリクス画面。07 §18）。1 つの接続は 1 回だけ数える: ログインがあれば利用者、
+     * 無くてデバイスがあればデバイス、残りはゲスト。
+     */
+    connectionCounts() {
+      const c = { total: 0, user: 0, guest: 0, device: 0 };
+      for (const s of io.sockets.sockets.values()) {
+        c.total += 1;
+        if (s.data.auth) c.user += 1;
+        else if (s.data.device) c.device += 1;
+        else c.guest += 1;
+      }
+      return c;
+    },
     /** 開いている接続をいま照合する（定期の照合と同じ。走っている回があれば、その後にもう一度）。 */
     async recheck() {
       if (sweeping) await sweeping.catch(() => {});

@@ -68,10 +68,11 @@
       <details id="ta-gl-new" class="create-box">
         <summary class="btn ghost">＋ ゲスト参加リンクを作る</summary>
         <div class="create-body">
-          <p class="muted">アカウントなしで、その大会だけに参加できるリンクです。</p>
+          <p class="muted">その大会の入口になるリンクです（会場の QR にも使えます）。</p>
           <div class="form-grid two">
             <label class="field"><span>大会</span><select id="ta-gl-event"></select></label>
             <label class="field"><span>名前（管理用。例「会場 QR」）</span><input id="ta-gl-label" type="text" maxlength="64" /></label>
+            <label class="field"><span>入口</span><select id="ta-gl-entrance"></select></label>
             <label class="field"><span>有効期間（日。空なら大会の終わりまで・最長 30 日）</span><input id="ta-gl-days" type="number" min="1" max="30" placeholder="大会の終わりまで" /></label>
             <label class="field"><span>使える回数（空なら無制限）</span><input id="ta-gl-max" type="number" min="1" /></label>
           </div>
@@ -115,6 +116,14 @@
             </div>
             <label class="field"><span>NG 語を含む投稿</span>
               <select id="ta-set-ng" data-draft="ta-set-ng"><option value="mask">伏せ字にして出す</option><option value="block">投稿させない</option></select></label>
+            <label class="field"><span>コメントの印「発表者」</span>
+              <select id="ta-set-badge-presenter" data-draft="ta-set-badge-presenter"><option value="off">付けない</option><option value="on">付ける（自分の演目のコメントに）</option></select></label>
+            <label class="field"><span>コメントの印「運営」</span>
+              <select id="ta-set-badge-staff" data-draft="ta-set-badge-staff"><option value="off">付けない</option><option value="on">付ける（大会管理者・テナント管理者のコメントに）</option></select></label>
+            <label class="field"><span>コメントの印「ゲスト」</span>
+              <select id="ta-set-badge-guest" data-draft="ta-set-badge-guest"><option value="off">付けない</option><option value="on">付ける（ゲスト参加の人のコメントに）</option></select></label>
+            <label class="field"><span>投稿者の ID</span>
+              <select id="ta-set-author-id" data-draft="ta-set-author-id"><option value="off">出さない</option><option value="on">出す（視聴のコメント一覧の、名前の横に）</option></select></label>
           </div>
         </section>
         <section class="fgroup">

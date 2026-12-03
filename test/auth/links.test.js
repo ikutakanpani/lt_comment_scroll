@@ -69,7 +69,9 @@ test('ゲストの参加: 確認（注意書き）→ ニックネーム → Coo
   assert.equal(info.status, 200);
   assert.deepEqual(info.body, {
     tenant: { name: 'Demo' }, event: { title: 'ゲスト大会', ended: false }, notice: 'サーバの注意書き',
-    member: false, joined: false, next: null,
+    // 入口の組み合わせ（既定はゲスト参加だけ。03 §7.1）
+    guest: true, account: 'none', loggedIn: false, membership: null, me: null,
+    member: false, joined: false, next: null, eventPath: null,
   });
   // 大会 → テナント → サーバの順
   await env.su.query(`UPDATE tenants SET settings = '{"posterNotice":"テナントの注意書き"}' WHERE id = $1`, [tenantA]);

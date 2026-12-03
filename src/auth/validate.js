@@ -69,10 +69,11 @@ function sanitizeReturnTo(value) {
   const out = u.pathname + u.search + u.hash;
   // ブラウザは「//」「/\」で始まる行き先を、ほかのホストとして読む
   if (!out.startsWith('/') || out.startsWith('//') || out.includes('\\')) return null;
-  // ログイン・ゲスト参加・回復の画面へ戻すと行き来が止まらないので捨てる（たどった後のパスで見る。画面のルートは大文字と
-  // 小文字を区別しないので、ここでも区別しない）。招待（/invite/{token}）は戻す
-  // （[03] §3.3「ログイン → 招待画面に戻り『参加する』」。ログイン済みの招待画面はログインへ送り返さないので回らない）
-  if (/^\/(login|g|recover)(\/|$)/i.test(u.pathname)) return null;
+  // ログイン・回復の画面へ戻すと行き来が止まらないので捨てる（たどった後のパスで見る。画面のルートは大文字と
+  // 小文字を区別しないので、ここでも区別しない）。招待（/invite/{token}）とゲスト参加（/g/{token}）は戻す
+  // （[03] §3.3「ログイン → 招待画面に戻り『参加する』」・§7.1「ゲスト参加の画面からログイン」。どちらの画面も、
+  // ログイン済みの人をログインへ送り返さないので回らない。ゲスト参加は 2026-12-04 から）
+  if (/^\/(login|recover)(\/|$)/i.test(u.pathname)) return null;
   return out;
 }
 

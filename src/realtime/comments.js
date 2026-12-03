@@ -19,6 +19,7 @@ const { ApiError, errors } = require('../http/errors');
 const comments = require('../domain/comments');
 const { publicProjection } = require('../domain/projection');
 const { programView } = require('../domain/events');
+const { effectiveCommentAuthorId } = require('../domain/tenants');
 const { rooms } = require('./rooms');
 
 /** 主体 → 投稿者 */
@@ -52,6 +53,12 @@ module.exports = function registerComments(ctx, socket) {
     return d ? actorOf(d) : null;
   }
 
+  /** 投稿者の ID を視聴の一覧に出すか（大会の実効の値） */
+  async function showAuthorIdOf(q, eventId) {
+    const r = await q('SELECT e.settings AS es, t.settings AS ts FROM events e JOIN tenants t ON t.id = e.tenant_id WHERE e.id = $1', [eventId]);
+    return r.rowCount ? effectiveCommentAuthorId(r.rows[0].es, r.rows[0].ts) : false;
+  }
+
   handle(socket, 'program:join', async (p) => {
     ctx.throttle(socket, ctx.joinBuckets);
     const res = await need(resolve.byProgramId(p.programId));
@@ -70,6 +77,8 @@ module.exports = function registerComments(ctx, socket) {
         projection: await publicProjection(q, row.id, row.projection),
         comments: list.map((x) => comments.publicComment(x.row, x.reactions, authorKey)),
         myReactions: await comments.myReactions(q, list.map((x) => x.row.id), selfKey),
+        // 投稿者の ID（大会ごとの短い ID）を、名前の横に出すか（大会 → テナントの設定。09 §7.14）
+        showAuthorId: await showAuthorIdOf(q, res.event.id),
       };
     });
     // canPost: 投稿できるか（演目の受付が終了なら否）。canReact: リアクション・自分のコメントの編集削除ができるか

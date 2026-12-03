@@ -42,6 +42,18 @@ async function listLive(server) {
 /** 公開中の映像トラックだけ（前からの形）。@returns {Promise<Array<{room: string, identity: string, sid: string}>>} */
 const listLiveVideo = async (server) => (await listLive(server)).tracks;
 
+/**
+ * 部屋の数と、参加者の数の合計（メトリクス画面の「接続数」。07 §18）。一覧を 1 回取るだけ（参加者の中身は読まない）。
+ * @returns {Promise<{rooms: number, participants: number}>}
+ */
+async function countRooms(server, timeoutMs = 4000) {
+  const svc = new RoomServiceClient(server.apiUrl, server.apiKey, server.secret, { requestTimeout: timeoutMs / 1000, failover: false });
+  const rooms = await svc.listRooms();
+  let participants = 0;
+  for (const r of rooms) participants += Number(r.numParticipants) || 0;
+  return { rooms: rooms.length, participants };
+}
+
 const roomService = (server) => new RoomServiceClient(server.apiUrl, server.apiKey, server.secret, { requestTimeout: PER_SERVER_MS / 1000, failover: false });
 // 部屋・参加者が居ない（LiveKit の Twirp の not_found）
 const isNotFound = (e) => !!e && (e.status === 404 || e.code === 'not_found');
@@ -206,4 +218,4 @@ function createSync({
   };
 }
 
-module.exports = { createSync, listLive, listLiveVideo, removeParticipant, removeParticipantUnless };
+module.exports = { createSync, listLive, listLiveVideo, countRooms, removeParticipant, removeParticipantUnless };

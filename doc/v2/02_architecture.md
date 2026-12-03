@@ -79,7 +79,7 @@
 | `/` | ログイン済みならポータル、未ログインならログイン | — |
 | `/login` | ログイン（共通） | — |
 | `/invite/{token}` | 招待（新規登録・参加申請。第 2 段階は発表者の招待も同じ URL） | — |
-| `/g/{token}` | ゲスト参加 | — |
+| `/g/{token}` | ゲスト参加リンク（ゲスト参加・ログイン・アカウントでの参加。入口はリンクごと。[03](03_accounts_auth.md) §7.1） | — |
 | `/recover/{token}` | 回復リンク（管理者が発行）で新しいパスキーを登録 | — |
 | `/recover/code` | 回復コードで新しいパスキーを登録（第 2 段階） | — |
 | `/auth/sso/{idp}/callback` | 外部 SSO の戻り（Google・GitHub。開始は `POST /api/auth/sso/{idp}/start`。2026-11-30） | — |
@@ -158,6 +158,7 @@
 | `LTCS_APP_DIR`（既定 `/opt/lt_comment_scroll`）・`LTCS_NODE`（既定 `/usr/bin/node`） | CLI のラッパー（`deploy/ltcs`）を呼ぶときの環境（`/etc/ltcs.env` を読む前に見る） | 1 | コードと node の置き場所を変えるときだけ |
 | `LTCS_OWNER_PASSWORD`・`LTCS_APP_PASSWORD`・`LTCS_SYSTEM_PASSWORD`・`POSTGRES_PASSWORD` | Compose の `.env`（`.env.example`） | 1 | Docker で動かすときだけ。DB のスーパーユーザと 3 つのロールのパスワード（`compose.yaml` が `DATABASE_URL` などを組み立てる） |
 | `LTCS_KIOSK_URL` | キオスク端末の `/etc/default/ltcs-kiosk` | 1 | キオスクの起動 URL（`/kiosk#k=キー`。[08](08_devices.md) §7）。LT の側では読まない |
+| `HOST_METRICS`（既定は報告する。`off` で止める）・`HOST_NET_IF`（省くと既定の経路のインターフェース） | 中継サーバの VM の `/etc/lt-preview-transcoder.env` | 1 | 変換プログラムが、その機械の CPU・メモリ・ネットワークを LT へ報告する（メトリクス画面。[07](07_media_servers.md) §18.2。2026-12-03）。LT の側に設定は無い（常に採る） |
 | `LT_URL`・`PREVIEW_SERVICE_KEY`・`LIVEKIT_URL_OVERRIDE`・`PREVIEW_CODEC`（既定 vp8） | 中継サーバの VM の `/etc/lt-preview-transcoder.env` | 1 | 変換プログラム（preview-transcoder）の設定（[07](07_media_servers.md) §9）。ここの `PREVIEW_SERVICE_KEY` は、そのサーバの変換キー（LT の側は台帳にハッシュで持つ。下の「廃止」は LT の env の話） |
 | `VAPID_PUBLIC_KEY`・`VAPID_PRIVATE_KEY`・`VAPID_SUBJECT` | env | 2 | Web Push。`VAPID_SUBJECT` はメールではなくサイトの URL を使う |
 | `METRICS_TOKEN` | env | 2 | `/metrics` の Bearer トークン |
@@ -186,8 +187,9 @@ src/
   db/  pool.js（app/system の 2 系統。system は、認証・HTTP 用と Socket の操作の解決用の 2 つのプール。2026-12-01）・context.js（withTenant/withSystem）・migrate.js・
        migrations/0001_init.sql・0002_step2.sql（表の追加だけ。第 1 段階で適用済み。表を使う機能は第 2 段階。
        identity_providers・external_identities だけは、外部 SSO の前倒しで第 1 段階から使う）・
-       0003_track_viewer_video.sql・0004_sso_providers.sql・0005_program_presenter_edit.sql（2026-11-30。05 §4.4〜§4.6）
-  auth/  sessions.js・passkeys.js・invites.js・guests.js・recovery.js・csrf.js・rateLimit.js・deviceKeys.js（W7）・
+       0003_track_viewer_video.sql・0004_sso_providers.sql・0005_program_presenter_edit.sql（2026-11-30。05 §4.4〜§4.6）・
+       0006_guest_link_account.sql（2026-12-04。05 §4.7）
+  auth/  sessions.js・passkeys.js・invites.js・guests.js・tickets.js（登録の入口。2026-12-04）・recovery.js・csrf.js・rateLimit.js・deviceKeys.js（W7）・
          account.js・cookies.js・flows.js・middleware.js（認証の文脈）・validate.js（入力の検査）・
          sso.js（外部 SSO）・reauth.js（再認証。どちらも 2026-11-30 に第 1 段階へ前倒し）・（第 2 段階）recoveryCodes.js
   authz/  permissions.js（04 の表そのもの）・authorize.js・resolve.js・http.js（API・ページの保護）

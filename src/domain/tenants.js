@@ -87,7 +87,30 @@ function settingsOf(raw = {}) {
     viewerVideo: typeof raw.viewerVideo === 'boolean' ? raw.viewerVideo : true,
     // 発表者による自分の演目の題名・説明の編集。無ければできない（2026-11-30。大会・演目で上書き。04 §4.6）
     presenterEdit: typeof raw.presenterEdit === 'boolean' ? raw.presenterEdit : false,
+    // コメントの印（発表者・運営・ゲスト）。無ければどれも付けない（2026-12-03。大会で上書き。09 §7.13）
+    commentBadges: badgesOf(raw.commentBadges),
+    // 投稿者の ID（大会ごとの短い ID）を、視聴のコメント一覧に出すか。無ければ出さない（2026-12-04。大会で上書き。09 §7.14）。
+    // モデレーション画面には、この設定によらず常に出す
+    commentAuthorId: typeof raw.commentAuthorId === 'boolean' ? raw.commentAuthorId : false,
   };
+}
+
+/** 投稿者の ID を視聴の一覧に出すかの実効の値（大会 → テナント → 出さない。09 §7.14） */
+function effectiveCommentAuthorId(eventSettings, tenantSettings) {
+  if (eventSettings && typeof eventSettings.commentAuthorId === 'boolean') return eventSettings.commentAuthorId;
+  return !!(tenantSettings && tenantSettings.commentAuthorId === true);
+}
+
+/** コメントの印の種類（09 §7.13。並びは、当てはまるものが複数あるときの優先の順） */
+const BADGE_KINDS = ['presenter', 'staff', 'guest'];
+/** 保存してある形から、種類ごとの true/false（決めていない種類は fallback の値） */
+function badgesOf(raw, fallback = {}) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  return Object.fromEntries(BADGE_KINDS.map((k) => [k, typeof src[k] === 'boolean' ? src[k] : fallback[k] === true]));
+}
+/** 大会の実効の値（種類ごとに 大会 → テナント → 付けない） */
+function effectiveCommentBadges(eventSettings, tenantSettings) {
+  return badgesOf(eventSettings && eventSettings.commentBadges, badgesOf(tenantSettings && tenantSettings.commentBadges));
 }
 
 /**
@@ -112,12 +135,32 @@ function mergeSettings(raw, patch, { scope = 'tenant' } = {}) {
     else if (allowed.includes(patch[key])) out[key] = patch[key];
     else details[key] = allowed.join(' か ');
   }
-  // 一般参加者への映像の公開・発表者による演目の編集: true / false（大会は null で「テナントに従う」に戻す）
-  for (const key of ['viewerVideo', 'presenterEdit']) {
+  // 一般参加者への映像の公開・発表者による演目の編集・投稿者の ID の表示: true / false（大会は null で「テナントに従う」に戻す）
+  for (const key of ['viewerVideo', 'presenterEdit', 'commentAuthorId']) {
     if (!has(patch, key)) continue;
     if (patch[key] === null && scope === 'event') delete out[key];
     else if (typeof patch[key] === 'boolean') out[key] = patch[key];
     else details[key] = scope === 'event' ? 'true・false・null（テナントに従う）のどれか' : 'true か false';
+  }
+  // コメントの印: 種類ごとに true / false（大会は null で「テナントに従う」に戻す。送らなかった種類はそのまま）
+  if (has(patch, 'commentBadges')) {
+    const cb = patch.commentBadges;
+    const next = { ...(out.commentBadges && typeof out.commentBadges === 'object' && !Array.isArray(out.commentBadges) ? out.commentBadges : {}) };
+    for (const k of Object.keys(next)) if (!BADGE_KINDS.includes(k) || typeof next[k] !== 'boolean') delete next[k];
+    if (cb === null && scope === 'event') {
+      for (const k of BADGE_KINDS) delete next[k];
+    } else if (!cb || typeof cb !== 'object' || Array.isArray(cb)) {
+      details.commentBadges = '{presenter, staff, guest} の形';
+    } else {
+      for (const k of Object.keys(cb)) {
+        if (!BADGE_KINDS.includes(k)) details[`commentBadges.${k}`] = `知らない種類（${BADGE_KINDS.join('・')} のどれか）`;
+        else if (cb[k] === null && scope === 'event') delete next[k];
+        else if (typeof cb[k] === 'boolean') next[k] = cb[k];
+        else details[`commentBadges.${k}`] = scope === 'event' ? 'true・false・null（テナントに従う）のどれか' : 'true か false';
+      }
+    }
+    if (Object.keys(next).length) out.commentBadges = next;
+    else delete out.commentBadges;
   }
   check(details);
   return out;
@@ -142,5 +185,6 @@ async function posterNoticeOf(q, eventSettings, tenantSettings) {
 
 module.exports = {
   createTenant, setTenantStatus, addTenantAdmin, removeTenantAdmin, settingsOf, mergeSettings, posterNoticeOf,
+  BADGE_KINDS, badgesOf, effectiveCommentBadges, effectiveCommentAuthorId,
   NG_WORD_MODES, STREAM_QUALITIES, DEFAULT_POSTER_NOTICE,
 };

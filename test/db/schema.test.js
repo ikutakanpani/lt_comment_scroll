@@ -85,8 +85,8 @@ after(async () => {
 
 // ---------- マイグレーション ----------
 
-test('マイグレーション: 0001〜0005 があり、2 回目は何もせず、--check は未適用なし', async () => {
-  assert.deepEqual(listMigrations().map((m) => m.version), [1, 2, 3, 4, 5]);
+test('マイグレーション: 0001〜0006 があり、2 回目は何もせず、--check は未適用なし', async () => {
+  assert.deepEqual(listMigrations().map((m) => m.version), [1, 2, 3, 4, 5, 6]);
   assert.deepEqual((await migrate(db.ownerUrl)).applied, []);
   assert.deepEqual((await migrate(db.ownerUrl, { check: true })).pending, []);
 });
@@ -95,7 +95,7 @@ test('マイグレーション: 適用済みのファイルが変わった・知
   const list = listMigrations();
   assert.throws(() => plan(list, [{ version: 1, checksum: 'changed' }]), /内容が変わっています/);
   assert.throws(() => plan(list, [{ version: 99, checksum: 'x' }]), /知らない版/);
-  assert.deepEqual(plan(list, []).map((m) => m.version), [1, 2, 3, 4, 5]);
+  assert.deepEqual(plan(list, []).map((m) => m.version), [1, 2, 3, 4, 5, 6]);
 });
 
 // ---------- テナント分離（RLS）と権限 ----------

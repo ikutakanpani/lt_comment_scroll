@@ -194,7 +194,7 @@ test('GET /api/me に権限の要約', async () => {
   await u.client.post(`/api/invites/${(await makeInvite(env, tB)).token}/accept`);
   await env.su.query('UPDATE users SET is_server_admin = true WHERE id = $1', [u.userId]);
   const me = await u.client.get('/api/me');
-  assert.deepEqual(me.body.permissions.sys, ['sys.settings', 'sys.tenants', 'sys.media_servers', 'sys.iot_numbers', 'sys.users', 'sys.idps']);
+  assert.deepEqual(me.body.permissions.sys, ['sys.settings', 'sys.tenants', 'sys.media_servers', 'sys.iot_numbers', 'sys.users', 'sys.idps', 'sys.metrics']);
   assert.ok(me.body.permissions.tenants.demo.includes('tenant.members'));
   assert.deepEqual(me.body.permissions.tenants.other, ['tenant.view']);
 });

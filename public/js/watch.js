@@ -6,9 +6,10 @@
 //         （リアクションと自分のコメントの編集削除はできる。06 §4.3）。オンエアに付いていく（自動切替の ON/OFF。09 §2.9）。
 //   どちらも投稿欄の 👏 で「👏8888」をすぐ投稿する。Enter で送信・Shift+Enter で改行（v1 と同じ）。
 //   一覧は差分で更新する（全件を描き直すのは入室・入り直し・演目の切替のときだけ。v1 と同じ。2026-12-01 の点検）。
-//   自分のコメントは、サーバが返す投稿者の鍵（me.author）と比べて見分ける（ID は画面に出さない。06 §2.10）。
+//   自分のコメントは、サーバが返す投稿者の鍵（me.author）と比べて見分ける（利用者・ゲストの ID は画面に届かない。06 §2.10）。
+//   設定が「出す」のときは、名前の横に、投稿者の鍵から作る短い ID（大会ごと。ID:a1b2c3d4）を出す（09 §7.14）。
 import {
-  applyTheme, ask, connectSocket, el, errorMessage, fetchViewToken, fmtStamp, isEnterKey, keepScreenOn, loginUrl,
+  applyTheme, ask, authorIdTag, badgeOf, connectSocket, el, errorMessage, fetchViewToken, fmtStamp, isEnterKey, keepScreenOn, loginUrl,
   makeThemeToggle, moreButton, navigate, pageContext, REACTIONS, SITE_NAME,
 } from './common.js';
 import { createStageVideo } from './livekitView.js';
@@ -35,6 +36,7 @@ const state = {
   reacting: new Map(), // 応答待ちのリアクションの数（コメント ID:種類 → 数）
   reactChain: new Map(), // 同じ札の押下を押した順に送る（コメント ID:種類 → Promise）
   guest: false, siteTitle: null, gotProjection: false,
+  showAuthorId: false, // 投稿者の ID を名前の横に出すか（大会の設定。入室の応答で受ける。09 §7.14）
   // 入り直し（program:join）の応答を待つ間に届いた変化（openJoinWindow・applyJoin）
   pending: null,
 };
@@ -123,7 +125,7 @@ function renderComment(c) {
   const reacted = state.mine.get(c.id) || [];
   const act = canAct(); // できないときは閲覧だけ（押すと断られるボタンを出さない）
   const node = el('div', { class: `msg${own ? ' own' : ''}`, attrs: { 'data-id': c.id } }, [
-    el('div', { class: 'meta' }, [el('span', { class: 'name', text: c.displayName }), el('span', { text: fmtStamp(c.createdAt) }),
+    el('div', { class: 'meta' }, [el('span', { class: 'name', text: c.displayName }), badgeOf(c), state.showAuthorId ? authorIdTag(c) : null, el('span', { text: fmtStamp(c.createdAt) }),
       c.edited ? el('span', { class: 'edited', text: '（編集済み）' }) : null].filter(Boolean)),
     el('div', { class: 'bubble', text: c.body }),
     // 簡易リアクション: v1 と同じく全種類をいつも並べ、1 回押せば付く（もう一度押すと外れる）。数は 1 以上のときだけ出す。
@@ -449,6 +451,7 @@ async function refreshMe(programId) {
   const r = await ask(state.socket, 'program:join', { programId });
   if (!r || r.error || state.currentId !== programId) return;
   state.me = r.me || state.me;
+  state.showAuthorId = r.showAuthorId === true;
   renderProgram();
   renderFeed(); // 札を押せる・押せないを描き直す
 }
@@ -466,6 +469,7 @@ async function holdLast(programId) {
   if (!applyJoin(r, w)) return; // その後にもう一度入り直した（その応答で当てる）
   state.joined = true;
   state.me = r.me || state.me;
+  state.showAuthorId = r.showAuthorId === true;
   renderProgram();
   renderFeed();
 }
@@ -640,6 +644,7 @@ function main() {
         // 応答を待つ間に届いた新着・削除は重ねる（applyJoin）
         state.joined = true;
         state.me = join.me || state.me;
+        state.showAuthorId = join.showAuthorId === true;
         applyJoin(join, state.pending);
         if (projection && !state.gotProjection) projection.set(join.projection);
       } else state.pending = null;

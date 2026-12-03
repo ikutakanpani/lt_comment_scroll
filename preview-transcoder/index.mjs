@@ -8,10 +8,13 @@
 //   PREVIEW_SERVICE_KEY    LT で発行した、この中継サーバの変換キー（32 文字以上）【必須】
 //   LIVEKIT_URL_OVERRIDE   LiveKit への接続先を差し替える（同じ機械の LiveKit なら ws://127.0.0.1:7880）【任意】
 //   PREVIEW_CODEC          送出の符号化方式 vp8（既定）/ h264 / vp9【任意】
+//   HOST_METRICS           off にすると、この機械の状態（CPU・メモリ・ネットワーク）を LT へ報告しない【任意。既定は報告する】
+//   HOST_NET_IF            ネットワークを数えるインターフェース（省くと既定の経路のもの）【任意】
 import { dispose } from '@livekit/rtc-node';
 import { createMedia } from './src/media.mjs';
 import { createReconciler } from './src/reconcile.mjs';
 import { createPoller } from './src/poller.mjs';
+import { createHostStats } from './src/hoststats.mjs';
 
 const LT_URL = (process.env.LT_URL || '').trim();
 const KEY = (process.env.PREVIEW_SERVICE_KEY || '').trim();
@@ -22,7 +25,10 @@ if (KEY.length < 32 || /\s/.test(KEY)) { console.error('[preview] PREVIEW_SERVIC
 
 const media = createMedia({ log, codec: process.env.PREVIEW_CODEC || 'vp8' });
 const reconciler = createReconciler({ media, log, urlOverride: (process.env.LIVEKIT_URL_OVERRIDE || '').trim() });
-const poller = createPoller({ ltUrl: LT_URL, serviceKey: KEY, reconciler, log });
+// この機械の状態を、仕事を聞く要求に載せて LT へ報告する（LT のメトリクス画面。doc/v2/07_media_servers.md §18.2）
+const hostStats = /^(off|false|0|no)$/i.test((process.env.HOST_METRICS || '').trim())
+  ? null : createHostStats({ netIf: (process.env.HOST_NET_IF || '').trim() });
+const poller = createPoller({ ltUrl: LT_URL, serviceKey: KEY, reconciler, log, hostStats });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let stopping = false;

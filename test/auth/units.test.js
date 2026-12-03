@@ -76,12 +76,15 @@ test('ニックネーム: 1〜32 文字（コードポイント）・制御文�
 test('戻り先: 同じオリジンのパスだけ', () => {
   assert.equal(v.sanitizeReturnTo('/t/demo/abc?x=1#y'), '/t/demo/abc?x=1#y');
   for (const bad of ['//evil.example', '/\\evil.example', 'https://evil.example/', 'javascript:alert(1)', 't/demo',
-    '', '/login', '/g/abc', '/recover/x', `/${'a'.repeat(600)}`, '/a\nb']) {
+    '', '/login', '/recover/x', `/${'a'.repeat(600)}`, '/a\nb']) {
     assert.equal(v.sanitizeReturnTo(bad), null, bad);
   }
   assert.equal(v.sanitizeReturnTo('/portal'), '/portal');
   // 招待の「ログインして参加」は、ログインの後に招待画面へ戻る（[03] §3.3）
   assert.equal(v.sanitizeReturnTo('/invite/abc'), '/invite/abc');
+  // ゲスト参加の画面の「ログイン」も、ログインの後にその画面へ戻る（[03] §7.1。2026-12-04）
+  assert.equal(v.sanitizeReturnTo('/g/abc'), '/g/abc');
+  assert.equal(v.sanitizeReturnTo('/x/../g/abc'), '/g/abc');
 });
 
 test('戻り先: 「..」「.」をたどった後に「//」で始まるもの（外のサイトになる）は捨てる', () => {
@@ -90,8 +93,8 @@ test('戻り先: 「..」「.」をたどった後に「//」で始まるもの�
     '/%2E%2E//evil.example?x#y', '/.%2e//evil.example', '/a/b/../..//evil.example', '/login/..//evil.example']) {
     assert.equal(v.sanitizeReturnTo(bad), null, bad);
   }
-  // ログイン・ゲスト参加・回復の画面は、たどった後の形で見分ける（大文字でも同じ画面が開くので捨てる）
-  for (const bad of ['/a/../login', '/./login?x=1', '/%2e%2e/recover/abc', '/x/../g/abc', '/Login', '/RECOVER/abc']) {
+  // ログイン・回復の画面は、たどった後の形で見分ける（大文字でも同じ画面が開くので捨てる）
+  for (const bad of ['/a/../login', '/./login?x=1', '/%2e%2e/recover/abc', '/Login', '/RECOVER/abc']) {
     assert.equal(v.sanitizeReturnTo(bad), null, bad);
   }
   // たどった後も同じオリジンのパスなら、たどった後の形で返す（途中の「//」・検索の「//」は外へ出ない）

@@ -137,6 +137,132 @@ test('ゲスト参加: ニックネームと規約 → 大会ページ。参加�
   }
 });
 
+// ---------- ゲスト参加リンクの入口の組み合わせ（03 §7.1）----------
+const guestLinkOf = async (opts) => {
+  const link = await createGuestLink(env.sys, { cipher: env.deps.cipher, publicOrigin: ORIGIN }, { tenantId: tA, eventId: ev.eventId, ...opts });
+  return link.token;
+};
+const openGuest = (client, token, opts = {}) => openPage(env, client, `/g/${token}`, { html: 'auth.html', script: 'auth.js', ...opts });
+
+test('ゲスト参加リンク（ゲスト参加だけ）: ゲストの欄と「ログイン」だけ。新規登録は出さない。ログインはこの画面へ戻る', async () => {
+  const token = await guestLinkOf();
+  const page = await openGuest(env.client(), token);
+  try {
+    await until(() => buttonOf(page, '参加する'), { msg: 'ゲストの欄' });
+    assert.deepEqual(page.$$('#a-body h2').map((h) => h.textContent), ['ゲストで参加（この大会だけ）', 'アカウントをお持ちの方']);
+    assert.equal(buttonOf(page, 'パスキーを作って登録'), undefined);
+    assert.equal(buttonOf(page, 'アカウントを作る'), undefined);
+    assert.equal(page.$('#a-body .signup-body'), null);
+    click(page, buttonOf(page, 'ログイン'));
+    await until(() => page.navigations.length === 1, { msg: 'ログインへ' });
+    assert.equal(page.navigations[0], `/login?returnTo=${encodeURIComponent(`/g/${token}`)}`);
+  } finally {
+    page.close();
+  }
+});
+
+test('ゲスト参加リンク（ゲスト参加＋アカウント・自動承認）: 新規登録の欄は畳んである。登録すると大会ページへ', async () => {
+  const token = await guestLinkOf({ accountMode: 'auto' });
+  const c = env.client();
+  const page = await openGuest(c, token, { authn: new SoftAuthenticator() });
+  try {
+    await until(() => buttonOf(page, '参加する'), { msg: 'ゲストの欄' });
+    assert.deepEqual(page.$$('#a-body h2').map((h) => h.textContent), ['ゲストで参加（この大会だけ）', 'アカウントで参加']);
+    assert.ok(buttonOf(page, 'ログイン'));
+    const fold = page.$('#a-body .signup-body');
+    const open = buttonOf(page, 'アカウントを作る');
+    assert.ok(fold.classList.contains('hidden'), '新規登録の欄は畳んである');
+    assert.equal(open.getAttribute('aria-expanded'), 'false');
+    click(page, open);
+    assert.ok(!fold.classList.contains('hidden'));
+    assert.equal(open.getAttribute('aria-expanded'), 'true');
+    assert.ok(!/管理者の承認/.test(page.text('#a-body')), '自動承認では、承認の案内を出さない');
+    const inputs = (label) => [...fold.querySelectorAll('label.field')].find((l) => l.querySelector('span').textContent.startsWith(label)).querySelector('input');
+    inputs('メールアドレス').value = 'venue@example.com';
+    inputs('ニックネーム').value = '会場の人';
+    fold.querySelector('input[type=checkbox]').checked = true;
+    click(page, buttonOf(page, 'パスキーを作って登録'));
+    await until(() => page.navigations.length === 1, { msg: '登録' });
+    assert.equal(page.navigations[0], '/t/demo/lt1');
+  } finally {
+    page.close();
+  }
+  const me = await c.get('/api/me');
+  assert.deepEqual([me.body.user.nickname, me.body.memberships[0].status], ['会場の人', 'active']);
+});
+
+test('ゲスト参加リンク（アカウントだけ・承認制）: ゲストの欄は出ない。登録すると承認待ちで、この画面に残る', async () => {
+  const token = await guestLinkOf({ guestEnabled: false, accountMode: 'manual' });
+  const c = env.client();
+  let page = await openGuest(c, token, { authn: new SoftAuthenticator() });
+  try {
+    await until(() => buttonOf(page, 'パスキーを作って登録'), { msg: '新規登録の欄' });
+    assert.deepEqual(page.$$('#a-body h2').map((h) => h.textContent), ['アカウントで参加']);
+    assert.equal(buttonOf(page, '参加する'), undefined);
+    assert.equal(buttonOf(page, 'アカウントを作る'), undefined, '畳まない');
+    assert.ok(!page.$('#a-body .signup-body').classList.contains('hidden'));
+    assert.match(page.text('#a-body'), /アカウントでの参加は、管理者の承認の後になります。/);
+    fill(page, 'メールアドレス', 'apply@example.com');
+    fill(page, 'ニックネーム', '申請の人');
+    page.$('#a-body input[type=checkbox]').checked = true;
+    click(page, buttonOf(page, 'パスキーを作って登録'));
+    await until(() => page.navigations.length === 1, { msg: '登録' });
+    assert.equal(page.navigations[0], `/g/${token}`, '承認待ちは、この画面に残る');
+  } finally {
+    page.close();
+  }
+  page = await openGuest(c, token);
+  try {
+    await until(() => /参加を申し込んでいます。管理者の承認をお待ちください。/.test(page.text('#a-body')), { msg: '承認待ち' });
+    assert.match(page.text('#a-body'), /ログイン中: 申請の人/);
+    assert.equal(buttonOf(page, 'このアカウントで参加する'), undefined);
+    assert.equal(buttonOf(page, 'パスキーを作って登録'), undefined);
+    assert.ok(buttonOf(page, 'ポータルへ'));
+  } finally {
+    page.close();
+  }
+});
+
+test('ゲスト参加リンク: ログイン済みの人（メンバーでない）は「このアカウントで参加する」。承認待ちの間はゲストで入れる', async () => {
+  const tC = await seedTenant(env, 'third', 'Third');
+  const evC = await seedEvent(env, tC, { slug: 'ltc', title: '別テナントの大会' });
+  const link = await createGuestLink(env.sys, { cipher: env.deps.cipher, publicOrigin: ORIGIN }, { tenantId: tC, eventId: evC.eventId, accountMode: 'manual' });
+  const { client, userId } = await newUser(env, () => new SoftAuthenticator(), { tenantId: tA, email: 'have@example.com', nickname: '持ってる人' });
+  let page = await openGuest(client, link.token);
+  try {
+    await until(() => buttonOf(page, 'このアカウントで参加する'), { msg: 'ログイン済みの画面' });
+    assert.match(page.text('#a-body'), /ログイン中: 持ってる人/);
+    assert.equal(buttonOf(page, 'ログイン'), undefined);
+    assert.equal(buttonOf(page, 'パスキーを作って登録'), undefined);
+    assert.ok(buttonOf(page, '参加する'), 'ゲストの欄もある');
+    click(page, buttonOf(page, 'このアカウントで参加する'));
+    await until(() => page.navigations.length === 1, { msg: '申請' });
+    assert.equal(page.navigations[0], `/g/${link.token}`);
+  } finally {
+    page.close();
+  }
+  assert.equal((await env.su.query('SELECT status FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2', [tC, userId])).rows[0].status, 'pending');
+  page = await openGuest(client, link.token);
+  try {
+    await until(() => buttonOf(page, '承認を待つ間、ゲストで参加する'), { msg: '承認待ちの画面' });
+    fill(page, 'ニックネーム', '待つゲスト');
+    page.$('#a-body input[type=checkbox]').checked = true;
+    click(page, buttonOf(page, '承認を待つ間、ゲストで参加する'));
+    await until(() => page.navigations.length === 1, { msg: 'ゲストで参加' });
+    assert.equal(page.navigations[0], '/t/third/ltc');
+  } finally {
+    page.close();
+  }
+  // ゲストのまま開き直す: 大会ページへの道を出す（画面には残る）
+  page = await openGuest(client, link.token);
+  try {
+    await until(() => buttonOf(page, '大会ページへ（ゲストのまま）'), { msg: '参加済みのゲスト' });
+    assert.equal(page.navigations.length, 0);
+  } finally {
+    page.close();
+  }
+});
+
 test('回復: 「あなたのアカウントですか」→ 新しいパスキー → アカウント設定へ（回復の案内）。新しいパスキーでログインできる', async () => {
   const me = (await userClient.get('/api/me')).body;
   const { url } = await withSystem(env.deps.pools.system, (q) => issueRecoveryLink(q, { publicOrigin: ORIGIN }, { userId: me.user.id, via: 'cli' }));

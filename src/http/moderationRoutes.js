@@ -3,7 +3,10 @@
 // /api/t/{tenant}/e/{event}/*: コメントの閲覧・モデレーション・投影・もう一度流す・PIP の画像。
 // 仕様: doc/v2/06_api_realtime.md §2.5、04 §4.3（モデレーション・進行はトラック単位で判定）
 //   GET    /programs/{id}/comments          event.view（表示中だけ・直近 200 件。?limit= で 500 件まで）
-//   GET    /programs/{id}/comments?all=1    event.moderate（非表示を含む直近 2000 件・投影の状態）
+//   GET    /programs/{id}/comments?all=1    event.moderate（非表示を含む直近 2000 件・投影の状態・投稿者の情報 authors）
+//   GET    /comments/{id}/author            event.moderate（コメント 1 件の投稿者の情報。新着の分を画面が引く）
+//     投稿者の情報: 種類（アカウント・ゲスト）とメールアドレス。メールは、テナント管理者（tenant.members）には全部、
+//     大会管理者・スタッフには一部を伏せて返す（メンバーを選ぶ画面と同じ線引き。09 §7.14）
 //   POST   /comments/{id}/hide・/unhide     event.moderate（記録）
 //   DELETE /comments/{id}                   event.moderate（記録）
 //   POST   /programs/{id}/projection        event.operate（{kind: pin|list|none, …}）
@@ -18,6 +21,7 @@ const { record, actors } = require('../services/audit');
 const comments = require('../domain/comments');
 const { setProjection, currentProjection } = require('../domain/projection');
 const { createNotify } = require('../realtime/notify');
+const { maskEmail } = require('../domain/members');
 
 function moderationRoutes(deps) {
   const { pools, bus, authz, cipher, overlayImages } = deps;
@@ -38,6 +42,17 @@ function moderationRoutes(deps) {
     }));
   };
 
+  /** 投稿者の情報を、見る人の権限に合わせた形にする（Map → {鍵: {kind, email, emailVerified, emailMasked}}） */
+  const authorsView = (req, map) => {
+    const full = authz.can(req.principal, 'tenant.members', req.resource);
+    return Object.fromEntries([...map].map(([key, a]) => [key, {
+      kind: a.kind,
+      email: a.email ? (full ? a.email : maskEmail(a.email)) : null,
+      emailVerified: a.emailVerified,
+      emailMasked: !!a.email && !full,
+    }]));
+  };
+
   const actorKeyOfPrincipal = (p) => (p.kind === 'user' ? `u:${p.userId}` : p.kind === 'guest' ? `g:${p.guestId}` : null);
 
   // ===== コメントの一覧 =====
@@ -53,12 +68,20 @@ function moderationRoutes(deps) {
       return {
         comments: list.map((x) => comments.publicComment(x.row, x.reactions, authorKey)),
         projection: await currentProjection(q, programId),
-        ...(all ? {} : { myReactions: await comments.myReactions(q, list.map((x) => x.row.id), selfKey) }),
+        ...(all
+          ? { authors: authorsView(req, await comments.commentAuthors(q, { programId }, authorKey)) }
+          : { myReactions: await comments.myReactions(q, list.map((x) => x.row.id), selfKey) }),
       };
     });
     // 本人の鍵は、この大会の鍵（コメントの author・program:join の me.author と同じ入力。鍵は大会ごと。2026-12-01 の点検）
     if (!all) out.me = { author: selfKey ? authorKey(req.resource.event.id, selfKey) : null };
     res.json(out);
+  }));
+
+  router.get('/comments/:commentId/author', perm('event.moderate', byComment), asyncHandler(async (req, res) => {
+    const map = await inTenant(req, (q) => comments.commentAuthors(q, { commentId: req.resource.comment.id }, authorKey));
+    const [entry] = Object.entries(authorsView(req, map));
+    res.json({ author: entry ? { key: entry[0], ...entry[1] } : null });
   }));
 
   // ===== モデレーション =====

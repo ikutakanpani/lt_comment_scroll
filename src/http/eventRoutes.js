@@ -65,7 +65,7 @@ async function manageExtras(q, eventId, media) {
   )).rows;
   const planned = await plannedByServer(q, eventId);
   const links = (await q(
-    `SELECT id, label, expires_at, max_uses, use_count,
+    `SELECT id, label, expires_at, max_uses, use_count, guest_enabled, account_mode,
             (revoked_at IS NULL AND expires_at > now() AND (max_uses IS NULL OR use_count < max_uses)) AS usable
        FROM guest_links WHERE event_id = $1 ORDER BY created_at DESC`,
     [eventId],
@@ -76,6 +76,8 @@ async function manageExtras(q, eventId, media) {
   return {
     tenantViewerVideo: ts.viewerVideo,
     tenantPresenterEdit: ts.presenterEdit, // 発表者による演目の編集（大会の「テナントに従う」の今の値。04 §4.6）
+    tenantCommentBadges: ts.commentBadges, // コメントの印（大会の「テナントに従う」の今の値。09 §7.13）
+    tenantCommentAuthorId: ts.commentAuthorId, // 投稿者の ID の表示（同上。09 §7.14）
     mediaServers: servers.map((s) => {
       const max = media && media.registry.get(s.id) ? media.registry.get(s.id).maxLivePrograms : null;
       const n = planned.get(s.id) || 0;
@@ -83,6 +85,7 @@ async function manageExtras(q, eventId, media) {
     }),
     guestLinks: links.map((l) => ({
       id: l.id, label: l.label, expiresAt: l.expires_at, maxUses: l.max_uses, useCount: l.use_count, usable: l.usable,
+      guestEnabled: l.guest_enabled, accountMode: l.account_mode, // 入口の組み合わせ（03 §7.1）
     })),
   };
 }

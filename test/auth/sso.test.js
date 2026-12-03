@@ -8,7 +8,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { startTestApp, ORIGIN } = require('../helpers/app');
 const { SoftAuthenticator } = require('../helpers/webauthn');
-const { seedTenant, newUser, makeInvite } = require('../helpers/flows');
+const { seedTenant, seedEvent, newUser, makeInvite } = require('../helpers/flows');
+const { createGuestLink } = require('../../src/auth/guests');
 const { startFakeIdp } = require('../helpers/fake-idp');
 const { issueRecoveryLink } = require('../../src/auth/recovery');
 const { withSystem } = require('../../src/db/context');
@@ -471,4 +472,43 @@ test('引き換えの失敗: IdP の返した誤りの種類（error・error_des
     env.deps.log.warn = original;
     idp.tamper.githubToken = null;
   }
+});
+
+test('ゲスト参加リンクから外部 SSO で登録（アカウントでの参加を受けるリンクだけ。03 §7.1）: 戻る画面は /g/…、行き先は大会ページ。連携済みの人はログインして画面へ戻る', async () => {
+  const ev = await seedEvent(env, tA, { slug: 'Ev_Sso', title: 'SSO の大会' });
+  const deps = { cipher: env.deps.cipher, publicOrigin: ORIGIN };
+  const auto = await createGuestLink(env.sys, deps, { tenantId: tA, eventId: ev.eventId, accountMode: 'auto' });
+  const guestOnly = await createGuestLink(env.sys, deps, { tenantId: tA, eventId: ev.eventId });
+  // ゲスト参加だけのリンクからは始められない（登録の入口ではない）
+  assert.equal((await env.client().post('/api/auth/sso/google/start', { intent: 'signup', guestLink: guestOnly.token })).status, 404);
+
+  const c = env.client();
+  const profile = { sub: 'g-2002', email: 'venue@gmail.com', name: '会場 花子' };
+  const { res } = await viaIdp(c, 'google', { intent: 'signup', guestLink: auto.token }, profile);
+  assert.equal(res.status, 303);
+  assert.equal(loc(res), `/g/${auto.token}?sso=signup&idp=google`);
+  const pre = await c.get('/api/auth/sso/signup');
+  assert.deepEqual([pre.body.email, pre.body.nickname], ['venue@gmail.com', '会場 花子']);
+  const r = await c.post('/api/auth/sso/signup/complete', { email: 'venue@gmail.com', nickname: '花子', acceptTerms: true });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.deepEqual(r.body, { next: '/t/demo/Ev_Sso', membership: { tenant: { slug: 'demo', name: 'Demo' }, status: 'active' } });
+  const me = await c.get('/api/me');
+  const m = await one('SELECT status, invite_id, guest_link_id FROM tenant_memberships WHERE user_id = $1', [me.body.user.id]);
+  assert.deepEqual(m, { status: 'active', invite_id: null, guest_link_id: auto.link.id });
+  assert.equal((await one('SELECT use_count FROM guest_links WHERE id = $1', [auto.link.id])).use_count, 1);
+  const audit = (await env.su.query('SELECT action, details FROM audit_logs WHERE actor_id = $1 ORDER BY id', [me.body.user.id])).rows;
+  assert.deepEqual(audit.map((a) => [a.action, a.details.guestLinkId]), [['user.signup', auto.link.id], ['member.join', auto.link.id]]);
+
+  // 連携済みの人が、別の端末でリンクの「登録」を押した: そのアカウントでログインして、リンクの画面へ戻る
+  const c2 = env.client();
+  const again = await viaIdp(c2, 'google', { intent: 'signup', guestLink: auto.token }, profile);
+  assert.equal(loc(again.res), `/g/${auto.token}`);
+  assert.equal((await c2.get(`/api/guest-links/${auto.token}`)).body.next, '/t/demo/Ev_Sso');
+
+  // 失敗したときも、リンクの画面へ戻す
+  const c3 = env.client();
+  const s = await c3.post('/api/auth/sso/google/start', { intent: 'signup', guestLink: auto.token });
+  const { code, state } = idp.issueCode('google', s.body.url, { sub: 'g-3003', email: 'x@gmail.com', name: 'X' });
+  const bad = await c3.get(`/auth/sso/google/callback?${new URLSearchParams({ code, state: `${state}x` })}`);
+  assert.equal(loc(bad).split('?')[0], `/g/${auto.token}`);
 });

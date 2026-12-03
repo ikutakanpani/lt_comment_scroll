@@ -1,6 +1,7 @@
 // サーバ管理（/sys。サーバ管理者だけ）。仕様: doc/v2/09_portal_pwa.md §2.12・§3.2・§3.3、06 §2.8、07 §2・§3・§9、03 §11
 //   テナント（作成・名前・停止・テナント管理者・使える中継サーバと既定・IoT 番号）、中継サーバ（登録・変更・状態・疎通確認・
-//   変換キー・削除）、アカウント（探す・停止・回復リンク）、サーバの設定（サイト名・規約・プライバシーポリシー・注意書きの既定）。
+//   変換キー・削除）、アカウント（探す・停止・回復リンク）、サーバの設定（サイト名・規約・プライバシーポリシー・注意書きの既定）、
+//   メトリクス（LT サーバと中継サーバの状態。js/sys-metrics.js。07 §18）。
 //   並べ方（09 §3.2）: 一覧は 1 行 1 件。主な操作だけを行に出し、ほかは「…」（削除は赤い文字で、確かめる）。テナントの管理者・
 //   中継サーバ・IoT 番号と、中継サーバの変更は、行を開いて出す（開くのは 1 度に 1 つ）。作る欄は「＋」で開く。
 //   サーバの設定は見出しで分け、変えたら下の帯で保存する（最初の読み込みが終わるまでは保存・ひな形を押せない）。
@@ -12,6 +13,7 @@ import {
   runner, saveBar, showOnce, statusPill, STATUS_LABELS, tabs, wireCreateBox,
 } from './admin-kit.js';
 import { renderSso } from './sys-sso.js';
+import { createMetricsView } from './sys-metrics.js';
 
 // 区分（PC は左のメニュー、スマホは題名の下のタブ。09 §3.2）。id は sys.html の <section id="tab-{id}">
 const SECTIONS = [
@@ -20,6 +22,7 @@ const SECTIONS = [
   { id: 'users', label: 'アカウント' },
   { id: 'settings', label: 'サーバの設定' },
   { id: 'sso', label: '外部 SSO' }, // Google・GitHub（03 §9.1。js/sys-sso.js）
+  { id: 'metrics', label: 'メトリクス' }, // LT サーバと中継サーバの状態（07 §18。js/sys-metrics.js）
 ];
 
 const $ = (id) => document.getElementById(id);
@@ -466,7 +469,11 @@ async function loadTemplate(name, box) {
 
 async function main() {
   applyTheme();
-  tabs($('s-tabs'), SECTIONS.map((s) => ({ ...s, node: $(`tab-${s.id}`) })));
+  // メトリクスは、その区分を開いている間だけ読み直す（07 §18.4）
+  const metrics = createMetricsView($('s-metrics'), say);
+  tabs($('s-tabs'), SECTIONS.map((s) => ({ ...s, node: $(`tab-${s.id}`) })), {
+    onShow: (id) => (id === 'metrics' ? metrics.start() : metrics.stop()),
+  });
   for (const box of document.querySelectorAll('details.create-box')) wireCreateBox(box);
   settingsBar = saveBar($('s-settings-form'), { onSave: saveSettings, onReset: applySettings, saveId: 's-settings-save', disabled: true });
   $('s-settings-form').appendChild(settingsBar.node);

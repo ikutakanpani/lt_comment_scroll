@@ -14,7 +14,7 @@ const events = require('../domain/events');
 const ngWords = require('../domain/ngWords');
 const { settingsOf, mergeSettings } = require('../domain/tenants');
 const { createInvite, listInvites, revokeInvite } = require('../auth/invites');
-const { createGuestLink, listGuestLinks, revokeGuestLink } = require('../auth/guests');
+const { createGuestLink, updateGuestLink, listGuestLinks, revokeGuestLink } = require('../auth/guests');
 const { issueFromAdmin } = require('../auth/recovery');
 const { createNotify } = require('../realtime/notify');
 
@@ -146,12 +146,34 @@ function tenantAdminRoutes(deps) {
     const created = await inTenant(req, async (q, c) => {
       const r = await createGuestLink(q, linkDeps, {
         tenantId: c.tenantId, eventId: b.eventId, expiresAt: b.expiresAt, expiresInDays: b.expiresInDays,
-        maxUses: b.maxUses, label: b.label, createdBy: req.auth.user.id,
+        maxUses: b.maxUses, label: b.label, guestEnabled: b.guestEnabled, accountMode: b.accountMode, createdBy: req.auth.user.id,
       });
-      await c.audit('guest_link.create', { targetType: 'guest_link', targetId: r.link.id, details: { eventId: b.eventId, label: r.link.label } });
+      await c.audit('guest_link.create', {
+        targetType: 'guest_link', targetId: r.link.id,
+        details: { eventId: b.eventId, label: r.link.label, guestEnabled: r.link.guestEnabled, accountMode: r.link.accountMode },
+      });
       return r;
     });
     res.status(201).json({ guestLink: created.link });
+  }));
+
+  // 入口の組み合わせを変える（ゲスト参加・アカウントでの参加。03 §7.1）。URL・期限・回数は変えない
+  router.patch('/guest-links/:id', perm('tenant.guest_links'), asyncHandler(async (req, res) => {
+    const id = idParam(req.params.id);
+    const b = req.body || {};
+    const out = await inTenant(req, async (q, c) => {
+      const r = await updateGuestLink(q, linkDeps, c.tenantId, id, { guestEnabled: b.guestEnabled, accountMode: b.accountMode });
+      if (!r) throw errors.notFound();
+      const { link, before } = r;
+      if (before.guestEnabled !== link.guestEnabled || before.accountMode !== link.accountMode) {
+        await c.audit('guest_link.update', {
+          targetType: 'guest_link', targetId: id,
+          details: { guestEnabled: link.guestEnabled, accountMode: link.accountMode, before },
+        });
+      }
+      return link;
+    });
+    res.json({ guestLink: out });
   }));
 
   router.delete('/guest-links/:id', perm('tenant.guest_links'), asyncHandler(async (req, res) => {

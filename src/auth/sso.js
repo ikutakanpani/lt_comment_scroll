@@ -201,7 +201,7 @@ function createSso({ cipher, publicOrigin, overrides = {}, insecure = false, log
    * @param {Function} q 自動コミットの接続
    * @param {object} p getProvider の結果
    * @param {{ intent: 'login'|'signup'|'link'|'reauth', userId?: string|null, sessionHash?: string|null,
-   *           inviteId?: string|null, inviteToken?: string|null, returnTo?: string|null }} o
+   *           inviteId?: string|null, guestLinkId?: string|null, inviteToken?: string|null, returnTo?: string|null }} o
    */
   async function start(q, p, o) {
     const d = def(p.kind);
@@ -221,6 +221,7 @@ function createSso({ cipher, publicOrigin, overrides = {}, insecure = false, log
       userId: o.userId || null,
       sessionHash: o.sessionHash || null,
       inviteId: o.inviteId || null,
+      guestLinkId: o.guestLinkId || null, // アカウントでの参加を受けるゲスト参加リンクから（03 §7.1）。inviteToken はそのリンクのトークン
       inviteToken: o.inviteToken ? cipher.encrypt(o.inviteToken, 'sso:invite').toString('base64') : null,
       returnTo: o.returnTo || null,
     }, FLOW_TTL_SEC);
@@ -269,6 +270,7 @@ function createSso({ cipher, publicOrigin, overrides = {}, insecure = false, log
       emailVerified: !!profile.emailVerified,
       name: profile.name || null,
       inviteId: flow.inviteId,
+      guestLinkId: flow.guestLinkId || null,
       inviteToken: flow.inviteToken ? cipher.encrypt(flow.inviteToken, 'sso:invite').toString('base64') : null,
       bind: hashHex(secret),
     }, FLOW_TTL_SEC);

@@ -9,7 +9,7 @@
 //   ltcs_app のテナント文脈で呼ぶ。権限（event.operate）の判定は呼び出し側。
 
 const { errors } = require('../http/errors');
-const { publicComment, reactionCounts } = require('./comments');
+const { publicComment, reactionCounts, attachBadges } = require('./comments');
 
 const MAX_ITEMS = 10;
 const TITLE_MAX = 40;
@@ -54,6 +54,7 @@ async function publicProjection(q, programId, raw) {
   const rows = await visibleRows(q, programId, st.kind === 'pin' ? [st.id] : st.ids);
   if (!rows.length) return { kind: 'none' };
   const counts = await reactionCounts(q, rows.map((x) => x.id));
+  await attachBadges(q, rows); // 投影にも名前が出るので、印も付ける（09 §7.13）
   const items = rows.map((row) => publicComment(row, counts.get(row.id) || {}));
   return st.kind === 'pin' ? { kind: 'pin', comment: items[0] } : { kind: 'list', title: st.title, items };
 }

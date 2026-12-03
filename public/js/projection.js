@@ -9,7 +9,7 @@
 //
 // 【方針】投影は流れるコメントとは別の固定位置の表示要素。これを避けるように流れる
 // コメントの位置を調整することはしない（重なり回避の位置制御は恒久的に実装しない）。
-import { el, reactionEntries } from './common.js';
+import { badgeOf, el, reactionEntries } from './common.js';
 
 function normalize(p) {
   if (p && p.kind === 'pin' && p.comment && p.comment.id) {
@@ -47,6 +47,7 @@ export function createProjection(host, opts = {}) {
       el('div', { class: 'proj-head' }, [
         el('span', { class: 'proj-mark', text: '📌' }),
         el('span', { class: 'proj-name', text: c.displayName || '' }),
+        badgeOf(c),
       ]),
       el('div', { class: 'proj-body', text: c.body || '' }),
       reacts(c),
@@ -58,7 +59,7 @@ export function createProjection(host, opts = {}) {
       el('span', { class: 'proj-rank', text: String(i + 1) }),
       // 「表示名：本文」を 1 つのブロックにして 2 行で切る（文字列の子は text node として挿入される）
       el('div', { class: 'proj-body' }, [
-        el('span', { class: 'proj-name', text: `${c.displayName || ''}：` }),
+        el('span', { class: 'proj-name' }, [c.displayName || '', badgeOf(c), '：']),
         c.body || '',
       ]),
       reacts(c),

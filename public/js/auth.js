@@ -2,7 +2,8 @@
 //   /login              パスキーでログイン（ユーザ名なし。対応ブラウザでは入力欄の自動入力も）・外部 SSO（Google・GitHub）
 //   /invite/{token}     招待: ログインして参加（目立たせる）／新規登録（外部 SSO、またはメールアドレス・ニックネーム・規約 → パスキー）。
 //                       SSO から戻ったら（?sso=signup）メールアドレス・ニックネーム・規約を確かめて登録（03 §3.2）
-//   /g/{token}          ゲスト参加: ニックネーム・規約 → 大会ページ
+//   /g/{token}          ゲスト参加リンク: 入口はリンクごと（03 §7.1）。ゲスト参加（ニックネーム・規約 → 大会ページ）、
+//                       ログイン、アカウントでの参加（新規登録・ログイン済みの人の参加。承認制なら承認待ち）
 //   /recover/{token}    回復: 「あなたのアカウントですか」→ 新しいパスキーを登録
 // 使えないリンクは理由を出さず「このリンクは使えません」だけ。メールは送らない（D-07）。
 import { api, applyTheme, el, errorMessage, localPath, navigate, SITE_NAME } from './common.js';
@@ -169,8 +170,23 @@ async function invitePage() {
     const n = ssoNote(note.code, note.idp);
     message(n.text, !n.ok);
   }
-  const providers = (await listSsoProviders()).filter((p) => p.signup);
   const loginBtn = button('アカウントをお持ちの方: ログインして参加', () => navigate(`/login?returnTo=${encodeURIComponent(location.pathname)}`));
+  show('招待',
+    head,
+    loginBtn,
+    el('h2', { text: 'はじめての方: 新規登録' }),
+    ...await signupForm({ invite: token }, (r) => navigate(r.next), 'すでにアカウントをお持ちの方は、上の「ログインして参加」から。'));
+}
+
+/**
+ * 新規登録の欄（外部 SSO のボタン、またはメールアドレス・ニックネーム・規約 → パスキー）。招待とゲスト参加リンクで共通。
+ * @param {{invite: string}|{guestLink: string}} ticket 登録の入口（サーバへそのまま渡す）
+ * @param {(r: {next: string, membership: {status: string}}) => void} after 登録できた後
+ * @param {string} [haveNote] 外部 SSO のボタンの下に出す、アカウントを持つ人への案内
+ * @returns {Promise<Node[]>}
+ */
+async function signupForm(ticket, after, haveNote) {
+  const providers = (await listSsoProviders()).filter((p) => p.signup);
   const email = el('input', { attrs: { type: 'email', autocomplete: 'email', required: '' } });
   const nick = el('input', { attrs: { type: 'text', autocomplete: 'nickname', maxlength: '32', required: '' } });
   const terms = el('input', { attrs: { type: 'checkbox' } });
@@ -179,35 +195,33 @@ async function invitePage() {
     if (!terms.checked) { message('利用規約とプライバシーポリシーへの同意が必要です。'); return; }
     busy(signup, true);
     try {
-      const o = await api('/api/auth/signup/options', { method: 'POST', body: { invite: token, email: email.value.trim(), nickname: nick.value.trim(), acceptTerms: true } });
+      const o = await api('/api/auth/signup/options', { method: 'POST', body: { ...ticket, email: email.value.trim(), nickname: nick.value.trim(), acceptTerms: true } });
       const response = await createPasskey(o.options);
       const r = await api('/api/auth/signup/complete', { method: 'POST', body: { flowId: o.flowId, response } });
-      navigate(r.next);
+      after(r);
     } catch (e) {
       if (!isCancel(e)) message(failText(e));
       busy(signup, false);
     }
   }, 'btn ghost');
-  show('招待',
-    head,
-    loginBtn,
-    el('h2', { text: 'はじめての方: 新規登録' }),
+  return [
     providers.length ? el('div', { class: 'sso-list' }, [
-      ...providers.map((p) => ssoButton(p, 'signup', { invite: token }, (t) => message(t))),
-      el('p', { class: 'muted', text: 'すでにアカウントをお持ちの方は、上の「ログインして参加」から。' }),
+      ...providers.map((p) => ssoButton(p, 'signup', ticket, (t) => message(t))),
+      haveNote ? el('p', { class: 'muted', text: haveNote }) : null,
       el('div', { class: 'or-sep', text: 'または、パスキーで登録' }),
-    ]) : null,
+    ].filter(Boolean)) : null,
     passkeySupported() ? null : noPasskey(),
     field('メールアドレス', email, '管理者に表示されます'),
     field('ニックネーム', nick, 'コメントに表示される名前'),
     consent(terms),
-    signup);
+    signup,
+  ].filter(Boolean);
 }
 
 /**
  * 外部 SSO で登録（IdP から戻った後）。初期値が取れなければ（時間切れ）false を返し、ふつうの招待の画面を出す。
  */
-async function ssoSignup(head) {
+async function ssoSignup(head, title = '招待', after = (r) => navigate(r.next)) {
   let pre;
   try {
     pre = await api('/api/auth/sso/signup');
@@ -226,7 +240,7 @@ async function ssoSignup(head) {
     busy(go, true);
     try {
       const r = await api('/api/auth/sso/signup/complete', { method: 'POST', body: { email: email.value.trim(), nickname: nick.value.trim(), acceptTerms: true } });
-      navigate(r.next);
+      after(r);
     } catch (e) {
       message(failText(e));
       busy(go, false);
@@ -235,7 +249,7 @@ async function ssoSignup(head) {
   const emailNote = pre.emailVerified && pre.email
     ? `${pre.provider.name} で確認済みのアドレスです（変えると「確認済み」は外れます）`
     : '管理者に表示されます';
-  show('招待',
+  show(title,
     head,
     el('p', { class: 'sso-who' }, [
       el('img', { class: `sso-badge ${pre.provider.kind}`, attrs: { src: `/icons/sso/${pre.provider.kind}.svg`, alt: '', width: '20', height: '20' } }),
@@ -255,7 +269,9 @@ function consent(box) {
   return el('label', { class: 'consent' }, [box, el('span', {}, [link('/terms', '利用規約'), 'と', link('/privacy', 'プライバシーポリシー'), 'に同意します'])]);
 }
 
-// ===== ゲスト参加 =====
+// ===== ゲスト参加リンク =====
+//   入口はリンクごと（03 §7.1）: ゲスト参加（info.guest）と、アカウントでの参加（info.account: none・manual・auto）。
+//   ログインは、どのリンクにも出す（メンバーはログインすれば大会ページへ進む）。
 async function guestPage() {
   let info;
   try {
@@ -265,30 +281,101 @@ async function guestPage() {
     return;
   }
   if (info.next) {
-    navigate(info.next); // ログイン済みのメンバー・参加済みのゲストは大会ページへ
+    navigate(info.next); // ログイン済みのメンバー・参加済みのゲスト（ゲスト参加だけのリンク）は大会ページへ
     return;
   }
-  const nick = el('input', { attrs: { type: 'text', autocomplete: 'nickname', maxlength: '32' } });
-  const terms = el('input', { attrs: { type: 'checkbox' } });
-  const join = button('参加する', async () => {
-    message('');
-    if (!terms.checked) { message('利用規約とプライバシーポリシーへの同意が必要です。'); return; }
-    busy(join, true);
-    try {
-      const r = await api(`/api/guest-links/${encodeURIComponent(token)}/join`, { method: 'POST', body: { nickname: nick.value.trim(), acceptTerms: true } });
-      navigate(r.next);
-    } catch (e) {
-      message(failText(e));
-      busy(join, false);
-    }
-  });
-  show(info.event.title,
-    el('p', { class: 'muted', text: `${info.tenant.name} の大会にゲストとして参加します（この大会だけ）。` }),
+  const account = info.account !== 'none';
+  const head = el('p', { class: 'muted', text: `${info.tenant.name} の大会です。` });
+  // 登録・参加の後: 有効なら大会ページへ。承認待ちなら、この画面に戻る（承認待ちの表示と、あればゲスト参加）
+  const afterJoin = (r) => navigate((r.membership ? r.membership.status : r.status) === 'active' && r.next ? r.next : location.pathname);
+
+  // 外部 SSO から戻った（新規）: IdP の情報を初期値にして、確かめてから登録する（03 §3.2）
+  const note = takeSsoNote();
+  if (note && note.code === 'signup' && account && !info.loggedIn && await ssoSignup(head, info.event.title, afterJoin)) return;
+  if (note && note.code !== 'signup') {
+    const n = ssoNote(note.code, note.idp);
+    message(n.text, !n.ok);
+  }
+
+  const out = [
+    head,
     info.event.ended ? el('p', { class: 'notice', text: 'この大会は終了しています（閲覧だけ）。' }) : null,
-    info.notice ? el('p', { class: 'notice', text: info.notice }) : null,
-    field('ニックネーム', nick, 'コメントに表示される名前'),
-    consent(terms),
-    join);
+  ];
+  const approvalNote = info.account === 'manual' ? el('p', { class: 'muted', text: 'アカウントでの参加は、管理者の承認の後になります。' }) : null;
+
+  // ログイン済み（このテナントの有効なメンバーではない）
+  if (info.loggedIn) {
+    // 共用の端末で別の人のアカウントのまま参加しないよう、ログイン中のアカウントを出す
+    out.push(info.me ? el('p', { class: 'muted', text: `ログイン中: ${info.me.nickname}（別の人なら、ログアウトしてから開き直してください）` }) : null);
+    if (info.membership === 'pending') {
+      out.push(el('p', { class: 'notice', text: '参加を申し込んでいます。管理者の承認をお待ちください。' }));
+    } else if (info.membership === 'banned') {
+      out.push(el('p', { class: 'notice', text: 'このアカウントでは、このテナントに参加できません。' }));
+    } else if (account) {
+      const accept = button('このアカウントで参加する', async () => {
+        message('');
+        busy(accept, true);
+        try {
+          afterJoin(await api(`/api/guest-links/${encodeURIComponent(token)}/accept`, { method: 'POST', body: {} }));
+        } catch (e) {
+          message(failText(e));
+          busy(accept, false);
+        }
+      });
+      out.push(approvalNote, accept);
+    }
+  }
+
+  // ゲスト参加
+  if (info.joined) {
+    out.push(button('大会ページへ（ゲストのまま）', () => navigate(info.eventPath), info.loggedIn ? 'btn ghost' : 'btn'));
+  } else if (info.guest) {
+    const nick = el('input', { attrs: { type: 'text', autocomplete: 'nickname', maxlength: '32' } });
+    const terms = el('input', { attrs: { type: 'checkbox' } });
+    const join = button(info.membership === 'pending' ? '承認を待つ間、ゲストで参加する' : '参加する', async () => {
+      message('');
+      if (!terms.checked) { message('利用規約とプライバシーポリシーへの同意が必要です。'); return; }
+      busy(join, true);
+      try {
+        const r = await api(`/api/guest-links/${encodeURIComponent(token)}/join`, { method: 'POST', body: { nickname: nick.value.trim(), acceptTerms: true } });
+        navigate(r.next);
+      } catch (e) {
+        message(failText(e));
+        busy(join, false);
+      }
+    }, info.loggedIn && account && info.membership !== 'pending' && info.membership !== 'banned' ? 'btn ghost' : 'btn');
+    out.push(
+      el('h2', {}, ['ゲストで参加', el('small', { text: '（この大会だけ）' })]),
+      info.notice ? el('p', { class: 'notice', text: info.notice }) : null,
+      field('ニックネーム', nick, 'コメントに表示される名前'),
+      consent(terms),
+      join,
+    );
+  } else if (info.loggedIn && (info.membership === 'pending' || info.membership === 'banned')) {
+    out.push(button('ポータルへ', () => navigate('/portal'), 'btn ghost'));
+  }
+
+  // 未ログイン: ログインと、アカウントでの参加を受けるリンクなら新規登録
+  if (!info.loggedIn) {
+    const login = button('ログイン', () => navigate(`/login?returnTo=${encodeURIComponent(location.pathname)}`), 'btn ghost');
+    if (account) {
+      const body = el('div', { class: 'signup-body' }, await signupForm({ guestLink: token }, afterJoin));
+      if (info.guest || info.joined) {
+        // ゲスト参加もあるリンクでは、新規登録の欄は畳んでおく（画面を長くしない）。「アカウントを作る」で開く
+        body.classList.add('hidden');
+        const open = button('アカウントを作る', () => {
+          open.setAttribute('aria-expanded', body.classList.toggle('hidden') ? 'false' : 'true');
+        }, 'btn ghost');
+        open.setAttribute('aria-expanded', 'false');
+        out.push(el('h2', { text: 'アカウントで参加' }), approvalNote, el('div', { class: 'entrance-row' }, [login, open]), body);
+      } else {
+        out.push(el('h2', { text: 'アカウントで参加' }), approvalNote, login, el('h3', { text: 'はじめての方: アカウントを作る' }), body);
+      }
+    } else {
+      out.push(el('h2', { text: 'アカウントをお持ちの方' }), login);
+    }
+  }
+  show(info.event.title, ...out);
 }
 
 // ===== 回復 =====

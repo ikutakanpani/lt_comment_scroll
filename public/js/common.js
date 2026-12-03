@@ -332,6 +332,33 @@ export function keepScreenOn() {
   document.addEventListener('visibilitychange', take);
   take();
 }
+/** コメントの印の表示名（サーバが決めた c.badge。09 §7.13） */
+export const BADGE_LABELS = { presenter: '発表者', staff: '運営', guest: 'ゲスト' };
+/** コメントの印（名前の横の小さな札）。印の無いコメントは null */
+export function badgeOf(c) {
+  const label = c && BADGE_LABELS[c.badge];
+  return label ? el('span', { class: `c-badge c-badge-${c.badge}`, text: label }) : null;
+}
+/**
+ * 投稿者の短い ID（09 §7.14）。投稿者の鍵（c.author。大会ごとの値）の先頭 4 バイトを 16 進 8 文字にしたもの。
+ * 同じ大会の中で、同じ人のコメントは同じ ID になる（大会をまたぐと変わる）。鍵の無いコメント（退会した人など）は null
+ */
+export function authorIdOf(c) {
+  const k = c && typeof c.author === 'string' ? c.author : '';
+  if (!/^[A-Za-z0-9_-]{8,}$/.test(k)) return null;
+  try {
+    const bin = atob(k.slice(0, 8).replace(/-/g, '+').replace(/_/g, '/'));
+    return [...bin].slice(0, 4).map((ch) => ch.charCodeAt(0).toString(16).padStart(2, '0')).join('');
+  } catch (e) {
+    return null;
+  }
+}
+/** 投稿者の ID の表示（名前の横の小さな字「ID:a1b2c3d4」）。ID の無いコメントは null */
+export function authorIdTag(c) {
+  const id = authorIdOf(c);
+  return id ? el('span', { class: 'c-aid', text: `ID:${id}` }) : null;
+}
+
 /** Enter で送る欄: 日本語入力の変換を確定する Enter では送らない（Chrome などは isComposing、Safari は keyCode 229） */
 export const isEnterKey = (e) => e.key === 'Enter' && !e.isComposing && e.keyCode !== 229;
 /** 並べ替え用の時刻（ISO 文字列・数値のどちらでも） */

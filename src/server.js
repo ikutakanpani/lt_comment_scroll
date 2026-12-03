@@ -19,6 +19,7 @@ const { createApp } = require('./app');
 const { attachSocketAuth } = require('./realtime/auth');
 const { createRealtime } = require('./realtime/index');
 const { createMedia } = require('./media');
+const { createMetrics } = require('./services/metrics');
 const { createPresenterLcd } = require('./services/presenterLcd');
 const busBridge = require('./services/busBridge');
 
@@ -46,8 +47,14 @@ async function start({ env = process.env, log = console, listen = true } = {}) {
   const cfg = {
     publicOrigin: config.publicOrigin, rpId: config.rpId, rpName: config.rpName, trustProxy: config.trustProxy, overlay: config.overlay,
   };
+  // サーバの状態（メトリクス画面。07 §18）。Socket の接続の数は、Socket.IO を組み立てた後に差し込む
+  let connectionCounts = () => ({ total: 0, user: 0, guest: 0, device: 0 });
+  const metrics = createMetrics({
+    registry: media.registry, health: media.sync.health, liveCount: media.liveState.liveCount, countRooms: media.countRooms,
+    connections: () => connectionCounts(), log,
+  });
   const deps = {
-    pools, cfg, cipher, bus, overlayImages, media, live, log,
+    pools, cfg, cipher, bus, overlayImages, media, live, metrics, log,
     limiter: createRateLimiter(),
     publicDir: config.publicDir,
   };
@@ -58,9 +65,11 @@ async function start({ env = process.env, log = console, listen = true } = {}) {
   // 接続時の認証・失効での切断・開いている接続の照合（recheckMs）・主体ごとの接続の数の上限（maxPerPrincipal）
   const socketAuth = attachSocketAuth(io, { pools, bus, csrf: app.locals.csrf, log, opts: config.realtime });
   const realtime = createRealtime({ ...deps, io, socketAuth, opts: config.realtime });
+  connectionCounts = socketAuth.connectionCounts;
   // CLI（別のプロセス）からの知らせ: アカウントの停止・セッションの失効・テナントの停止などで画面を切る
   const listener = busBridge.startListener({ connect: () => createListenClient(config.databaseSystemUrl), bus, log });
   await media.start(); // 台帳を読み、起動の 1.5 秒後から照合する
+  metrics.start(); // 10 秒ごとに採る（直近 1 時間ぶんをメモリに持つ）
   // 発表者モニター（IoT 液晶。IOT_SCREEN_TOKEN があるときだけ）。液晶はテナントをまたいで集めるので ltcs_system で読む
   const presenterLcd = createPresenterLcd({
     query: (t, p) => pools.system.query(t, p), bus, live, overlayImages, cfg: config.lcd, log,
@@ -84,6 +93,7 @@ async function start({ env = process.env, log = console, listen = true } = {}) {
     if (!closing) {
       closing = (async () => {
         presenterLcd.stop();
+        metrics.stop();
         media.stop();
         realtime.close();
         socketAuth.detach();

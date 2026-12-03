@@ -16,7 +16,7 @@ const { asyncHandler, errors, ApiError } = require('./errors');
 const { withSystem } = require('../db/context');
 const sso = require('../auth/sso');
 const { createSession, revokeReplacedSession } = require('../auth/sessions');
-const { findUsableInvite, findUsableInviteById, joinWithInvite } = require('../auth/invites');
+const { findTicket, findTicketByRef, ticketPagePath } = require('../auth/tickets');
 const { nextAfterLogin } = require('../auth/account');
 const { NAMES, parseCookies, setCookie, clearCookie } = require('../auth/cookies');
 const { normalizeEmail, normalizeNickname, sanitizeReturnTo } = require('../auth/validate');
@@ -39,7 +39,7 @@ function withNote(path, code, idp) {
 /** 失敗のときに戻す画面（意図ごと） */
 function failPath(flow, code, idp) {
   if (!flow) return withNote('/login', code, idp);
-  if (flow.intent === 'signup' && flow.inviteToken) return withNote(`/invite/${encodeURIComponent(flow.inviteToken)}`, code, idp);
+  if (flow.intent === 'signup' && flow.inviteToken) return withNote(ticketPagePath(flow, flow.inviteToken), code, idp);
   if (flow.intent === 'link') return withNote('/account', code, idp);
   if (flow.intent === 'reauth') return withNote(sanitizeReturnTo(flow.returnTo) || '/account', code, idp);
   return withNote('/login', code, idp);
@@ -73,7 +73,7 @@ function ssoApiRoutes({ pools, limiter, bus, cipher, sso: svc, log = console }) 
 
   router.post('/:idp/start', limiter.middleware('ssoStart'), asyncHandler(async (req, res) => {
     const kind = req.params.idp;
-    const { intent, invite: token, returnTo } = req.body || {};
+    const { intent, invite, guestLink, returnTo } = req.body || {};
     if (!INTENTS.has(intent)) throw errors.validation({ intent: 'login・signup・link・reauth のどれか' });
     const p = sso.KINDS.includes(kind) ? await sso.getProvider(sq, cipher, kind) : null;
     if (!p || !p.enabled) throw errors.notFound('このログイン方法は使えません');
@@ -81,10 +81,11 @@ function ssoApiRoutes({ pools, limiter, bus, cipher, sso: svc, log = console }) 
     if (req.auth) o.sessionHash = hex(req.auth.session.tokenHash); // ログイン・登録では、このブラウザの前のセッションを捨てる
     if (intent === 'signup') {
       if (!p.allowSignup) throw errors.forbidden(`${p.name} では新規登録できません`);
-      const invite = await findUsableInvite(sq, token);
-      if (!invite) throw errors.linkUnavailable();
-      o.inviteId = invite.id;
-      o.inviteToken = token;
+      // 登録の入口: 招待リンクか、アカウントでの参加を受けるゲスト参加リンク（03 §7.1）。トークンは戻る画面のために控える
+      const ticket = await findTicket(sq, { invite, guestLink });
+      if (!ticket) throw errors.linkUnavailable();
+      Object.assign(o, ticket.ref);
+      o.inviteToken = ticket.kind === 'guest_link' ? guestLink : invite;
     }
     if (intent === 'link' || intent === 'reauth') {
       if (!req.auth) throw errors.unauthenticated();
@@ -131,8 +132,8 @@ function ssoApiRoutes({ pools, limiter, bus, cipher, sso: svc, log = console }) 
       throw new ApiError(400, 'VALIDATION_ERROR', '時間切れです。もう一度お試しください', { flowId: 'expired' });
     }
     const out = await withSystem(sys, async (q) => {
-      const invite = await findUsableInviteById(q, flow.inviteId, { forUpdate: true });
-      if (!invite) throw errors.linkUnavailable();
+      const ticket = await findTicketByRef(q, flow, { forUpdate: true });
+      if (!ticket) throw errors.linkUnavailable();
       if (await sso.findIdentity(q, flow.providerId, flow.subject)) {
         throw errors.conflict('このアカウントは、すでに登録されています。ログインしてください');
       }
@@ -141,29 +142,29 @@ function ssoApiRoutes({ pools, limiter, bus, cipher, sso: svc, log = console }) 
       await q(
         `INSERT INTO users (id, email, email_idp_verified, nickname, terms_accepted_at, last_login_at, last_tenant_id)
          VALUES ($1, lower($2), $3, $4, now(), now(), $5)`,
-        [userId, e, !!(flow.emailVerified && idpEmail && idpEmail === e), n, invite.tenant_id],
+        [userId, e, !!(flow.emailVerified && idpEmail && idpEmail === e), n, ticket.tenantId],
       );
       await q(
         'INSERT INTO external_identities (user_id, provider_id, subject, email, last_used_at) VALUES ($1, $2, $3, $4, now())',
         [userId, flow.providerId, flow.subject, idpEmail],
       );
-      const joined = await joinWithInvite(q, invite, userId);
+      const joined = await ticket.join(q, userId);
       // このブラウザにあった前のセッションは捨て、開いている画面（Socket）もコミットの後で切る（2026-12-01 の点検）
       const replaced = req.auth ? await revokeReplacedSession(q, req.auth.session.tokenHash) : null;
       const s = await createSession(q, { userId, method: 'oidc', ip: req.ip, userAgent: req.get('user-agent') });
       const actor = actors.user({ id: userId, nickname: n });
-      const base = { tenantId: invite.tenant_id, actor, targetType: 'user', targetId: userId, ip: req.ip };
-      await record(q, { ...base, action: 'user.signup', details: { inviteId: invite.id, method: 'oidc', idp: flow.idp } });
-      await record(q, { ...base, action: joined.status === 'active' ? 'member.join' : 'member.request', details: { inviteId: invite.id } });
-      return { s, invite, joined, userId, replaced };
+      const base = { tenantId: ticket.tenantId, actor, targetType: 'user', targetId: userId, ip: req.ip };
+      await record(q, { ...base, action: 'user.signup', details: { ...ticket.ref, method: 'oidc', idp: flow.idp } });
+      await record(q, { ...base, action: joined.status === 'active' ? 'member.join' : 'member.request', details: { ...ticket.ref } });
+      return { s, ticket, joined, userId, replaced };
     });
     if (out.replaced) bus.emit('sessions.revoked', out.replaced);
-    bus.emit('membership.changed', { tenantId: out.invite.tenant_id, userId: out.userId });
+    bus.emit('membership.changed', { tenantId: out.ticket.tenantId, userId: out.userId });
     clearCookie(res, NAMES.sso);
     setCookie(res, NAMES.session, out.s.token, out.s.maxAgeSec);
     res.status(201).json({
-      next: out.joined.status === 'active' ? `/t/${out.invite.tenant_slug}` : '/portal',
-      membership: { tenant: { slug: out.invite.tenant_slug, name: out.invite.tenant_name }, status: out.joined.status },
+      next: out.joined.status === 'active' ? out.ticket.activeNext : '/portal',
+      membership: { tenant: out.ticket.tenant, status: out.joined.status },
     });
   }));
 
@@ -234,7 +235,7 @@ function ssoCallbackRoutes({ pools, limiter, bus, cipher, sso: svc, log = consol
       }
       if (ident) {
         // 連携済み: そのアカウントでログイン（招待からなら招待の画面へ戻って「参加する」。03 §3.2）
-        const next = flow.intent === 'signup' && flow.inviteToken ? `/invite/${encodeURIComponent(flow.inviteToken)}` : null;
+        const next = flow.intent === 'signup' && flow.inviteToken ? ticketPagePath(flow, flow.inviteToken) : null;
         return loginAs(req, res, ident, kind, flow, next);
       }
       if (flow.intent === 'login') {
@@ -244,7 +245,7 @@ function ssoCallbackRoutes({ pools, limiter, bus, cipher, sso: svc, log = consol
       // 新規: IdP の情報を途中状態に置いて、招待の画面で確かめてから作る
       const cookie = await svc.holdSignup(sq, flow, profile);
       setCookie(res, NAMES.sso, cookie, sso.FLOW_TTL_SEC);
-      return res.redirect(303, withNote(`/invite/${encodeURIComponent(flow.inviteToken)}`, 'signup', kind));
+      return res.redirect(303, withNote(ticketPagePath(flow, flow.inviteToken), 'signup', kind));
     }
 
     // 連携・本人確認: 始めたときのセッションが今も有効で、同じ利用者であること

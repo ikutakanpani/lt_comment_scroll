@@ -245,6 +245,23 @@ test('テナント管理: 大会の作成・公開・大会管理者・削除、
     click(page, page.$('#ta-gl-create'));
     const gl = await until(() => page.$('#ta-guests [data-event="lt1"] .arow'), { msg: 'ゲスト参加リンク' });
     assert.match(gl.querySelector('input').value, /\/g\//);
+    // 入口の組み合わせ（リンクごと。03 §7.1）: 既定はゲスト参加だけ。行の欄で、後からでも変えられる
+    assert.deepEqual([...page.$('#ta-gl-entrance').options].map((o) => o.textContent), [
+      'ゲスト参加だけ', 'ゲスト参加＋アカウント（管理者が承認）', 'ゲスト参加＋アカウント（自動で承認）',
+      'アカウントだけ（管理者が承認）', 'アカウントだけ（自動で承認）',
+    ]);
+    assert.equal(gl.querySelector('select.link-entrance').value, 'guest');
+    set(page, gl.querySelector('select.link-entrance'), 'guest+auto');
+    await until(async () => (await one("SELECT account_mode FROM guest_links WHERE label = '会場 QR'")).account_mode === 'auto', { msg: '入口の変更' });
+    await until(() => page.$('#ta-guests [data-event="lt1"] .arow select.link-entrance')?.value === 'guest+auto', { msg: '読み直した行' });
+    assert.equal((await one("SELECT guest_enabled FROM guest_links WHERE label = '会場 QR'")).guest_enabled, true);
+    // 作るときに選ぶ（アカウントだけ・管理者が承認）
+    set(page, page.$('#ta-gl-event'), ev.eventId);
+    set(page, page.$('#ta-gl-label'), '登録の受付');
+    set(page, page.$('#ta-gl-entrance'), 'manual');
+    click(page, page.$('#ta-gl-create'));
+    await until(async () => (await env.su.query("SELECT 1 FROM guest_links WHERE label = '登録の受付' AND NOT guest_enabled AND account_mode = 'manual'")).rowCount === 1, { msg: 'アカウントだけのリンク' });
+    await until(() => page.$('#ta-gl-entrance').value === 'guest', { msg: '作成の欄は既定に戻る' });
 
     // デバイス: キオスク（キーは行の「キーを発行」。表示は 1 回だけ・起動 URL）→ 割当（行を開いた中）
     tab(page, 'devices');
