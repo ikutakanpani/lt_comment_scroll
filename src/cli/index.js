@@ -6,7 +6,7 @@
 //   接続: migrate は DATABASE_OWNER_URL（表の所有者）、ほかは DATABASE_SYSTEM_URL（ltcs_system）。
 
 const { migrate, latestVersion } = require('../db/migrate');
-const { createCliPool } = require('../db/pool');
+const { createCliPool, assertDbUrl } = require('../db/pool');
 const { withSystem } = require('../db/context');
 const { createCipher } = require('../services/crypto');
 const { actors } = require('../services/audit');
@@ -113,6 +113,12 @@ async function run(argv, io = {}) {
     const url = env.DATABASE_OWNER_URL;
     if (!url) {
       err('DATABASE_OWNER_URL（表の所有者 ltcs_owner の接続文字列）が要ります');
+      return 2;
+    }
+    try {
+      assertDbUrl('DATABASE_OWNER_URL', url);
+    } catch (e) {
+      err(e.message);
       return 2;
     }
     const check = rest.includes('--check');

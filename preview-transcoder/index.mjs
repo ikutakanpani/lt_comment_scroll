@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// LT 一括プレビュー用のプレビュー変換（VM1 で常駐）。仕様: doc/02_design/multiview_spec.md
+// LT 一括プレビュー用のプレビュー変換（中継サーバの機械で常駐）。仕様: doc/v2/07_media_servers.md §9（もとの設計: doc/02_design/multiview_spec.md）
 // LT に「変換する対象」を聞き、各ソースを小さく・低フレームレートにして、プレビュー用ルームへ出し直す。
 // 見ている人（一括プレビュー画面）がいない間は、LT が対象を返さないので何もしない。
 //
 // 環境変数:
 //   LT_URL                 LT サーバの URL（例 https://lt.example.com）【必須】
-//   PREVIEW_SERVICE_KEY    LT の /etc/ltcs.env と同じサービスキー（32 文字以上）【必須】
-//   LIVEKIT_URL_OVERRIDE   LiveKit への接続先を差し替える（VM1 内なら ws://127.0.0.1:7880）【任意】
+//   PREVIEW_SERVICE_KEY    LT で発行した、この中継サーバの変換キー（32 文字以上）【必須】
+//   LIVEKIT_URL_OVERRIDE   LiveKit への接続先を差し替える（同じ機械の LiveKit なら ws://127.0.0.1:7880）【任意】
 //   PREVIEW_CODEC          送出の符号化方式 vp8（既定）/ h264 / vp9【任意】
 import { dispose } from '@livekit/rtc-node';
 import { createMedia } from './src/media.mjs';
@@ -18,7 +18,7 @@ const KEY = (process.env.PREVIEW_SERVICE_KEY || '').trim();
 const log = (msg) => console.log(`[preview] ${msg}`);
 
 if (!/^https?:\/\//.test(LT_URL)) { console.error('[preview] LT_URL を設定してください（例 https://lt.example.com）'); process.exit(78); }
-if (KEY.length < 32 || /\s/.test(KEY)) { console.error('[preview] PREVIEW_SERVICE_KEY を設定してください（32 文字以上・空白なし。LT と同じ値）'); process.exit(78); }
+if (KEY.length < 32 || /\s/.test(KEY)) { console.error('[preview] PREVIEW_SERVICE_KEY を設定してください（32 文字以上・空白なし。LT で発行した変換キー）'); process.exit(78); }
 
 const media = createMedia({ log, codec: process.env.PREVIEW_CODEC || 'vp8' });
 const reconciler = createReconciler({ media, log, urlOverride: (process.env.LIVEKIT_URL_OVERRIDE || '').trim() });

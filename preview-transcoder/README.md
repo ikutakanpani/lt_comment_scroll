@@ -1,36 +1,36 @@
 # プレビュー変換（LT 一括プレビュー用）
 
 LT の「一括プレビュー」（会場コントロール → 一括プレビュー）で見る小さい映像を作る常駐プログラムです。
-**VM1（LiveKit SFU と同じ機械）**で動かします。仕様は `doc/02_design/multiview_spec.md`。
+**中継サーバ（LiveKit）と同じ機械**で、中継サーバごとに 1 つ動かします。仕様は [`doc/v2/07_media_servers.md`](../doc/v2/07_media_servers.md) §9（もとの設計は `doc/02_design/multiview_spec.md`）。
 
 - LT に「いま変換する対象」を 2 秒ごとに聞きます（見ている人がいない間は、対象が空なので何もしません）。
 - 対象のソース（画面共有・NanoKVM の元の映像）を LiveKit から受信して復号し、**480×270・10fps・約 200kbps** に縮めて、
-  プレビュー用ルーム `lt-pv-<大会>` へ出し直します（トラック名＝ソースの識別子）。
+  プレビュー用ルーム `lt-pv-<トラックの ID>` へ出し直します（トラック名＝ソースの識別子）。
 - 配信側（発表者・NanoKVM）と視聴側（会場モニター・キオスク）には触れません。
-- 持つ秘密は LT 用の**サービスキー**だけです（LiveKit の API Secret は不要）。
+- 持つ秘密は LT 用の**変換キー**（サービスキー）だけです（LiveKit の API Secret は不要）。変換キーで、LT はどの中継サーバの分の仕事かを見分けます。
 
 ## 必要なもの
 
 - Node.js 20 以上（`@livekit/rtc-node` は同梱のネイティブ部品を使うので、ビルド環境は不要。x86_64 の glibc 系 Linux）
-- LT 側の設定: `/etc/ltcs.env` に `PREVIEW_SERVICE_KEY=<32 文字以上>` を追加して LT を再起動
+- LT 側: 中継サーバを台帳に登録し、その中継サーバの**変換キーを発行**する（下の 1）。LT の `/etc/ltcs.env` には書かない（v1 の `PREVIEW_SERVICE_KEY` は v2 では読まない）
 
-## 導入（VM1。特権操作を含みます）
+## 導入（中継サーバの機械。特権操作を含みます）
 
 ```sh
-# 1) サービスキーを作る（LT と VM1 の両方に同じ値を入れる）
-openssl rand -base64 36
+# 1) LT 側: この中継サーバの変換キーを発行する（表示は 1 回だけ。発行し直すと前のキーは無効になる）
+#    サーバ管理の画面（/sys →「中継サーバ」→「変換キーを発行」）か、LT のサーバで:
+sudo ltcs media-server preview-key <中継サーバの名前>
 
-# 2) LT 側: /etc/ltcs.env に追記して再起動
-#    PREVIEW_SERVICE_KEY=<上の値>
+# 2) （LT の再起動は要らない。キーは LT の DB にハッシュで保存される）
 
-# 3) VM1 側: プログラムを置く（このディレクトリを /opt/lt-preview-transcoder へ。node_modules は含めない）
+# 3) 中継サーバ側: プログラムを置く（このディレクトリを /opt/lt-preview-transcoder へ。node_modules は含めない）
 sudo mkdir -p /opt/lt-preview-transcoder
 sudo cp -r index.mjs selftest.mjs selftest-publisher.mjs src package.json package-lock.json /opt/lt-preview-transcoder/
 cd /opt/lt-preview-transcoder && sudo npm ci --omit=dev
 
 # 4) 設定ファイル（env.example を参考に）
 sudo install -m 600 -o root -g root env.example /etc/lt-preview-transcoder.env
-sudoedit /etc/lt-preview-transcoder.env     # LT_URL と PREVIEW_SERVICE_KEY を入れる
+sudoedit /etc/lt-preview-transcoder.env     # LT_URL と PREVIEW_SERVICE_KEY（1 で発行した変換キー）を入れる
 
 # 5) 常駐サービス
 sudo install -m 644 preview-transcoder.service /etc/systemd/system/
@@ -45,7 +45,7 @@ journalctl -u preview-transcoder.service -f
 ## 自己診断（最初に一度。実際の映像を通して確かめる）
 
 LiveKit サーバに試験用のルームを作り、**H.264 1080p の送出 → 変換 → 受信**を通して、復号できるか・フレームレート・CPU を測ります。
-既存のルームには触れません。API キー／シークレットは VM1 の LiveKit の設定（`livekit.yaml` の `keys`）のものを使います。
+既存のルームには触れません。API キー／シークレットは、その中継サーバの LiveKit の設定（`livekit.yaml` の `keys`）のものを使います。
 
 ```sh
 cd /opt/lt-preview-transcoder && sudo npm ci        # 自己診断は開発用の依存（livekit-server-sdk）も使う
@@ -59,8 +59,8 @@ LIVEKIT_URL=ws://127.0.0.1:7880 LIVEKIT_API_KEY=<key> LIVEKIT_API_SECRET=<secret
 | 名前 | 必須 | 内容 |
 |---|---|---|
 | `LT_URL` | ○ | LT サーバの URL（例 `https://lt.example.com`） |
-| `PREVIEW_SERVICE_KEY` | ○ | LT の `/etc/ltcs.env` と同じ値（32 文字以上・空白なし） |
-| `LIVEKIT_URL_OVERRIDE` |  | LiveKit への接続先の差し替え。VM1 内なら `ws://127.0.0.1:7880`（外向きの wss を通さない） |
+| `PREVIEW_SERVICE_KEY` | ○ | LT で発行した、この中継サーバの変換キー（32 文字以上・空白なし） |
+| `LIVEKIT_URL_OVERRIDE` |  | LiveKit への接続先の差し替え。同じ機械の LiveKit なら `ws://127.0.0.1:7880`（外向きの wss を通さない） |
 | `PREVIEW_CODEC` |  | 送出の符号化方式。`vp8`（既定）／`h264`／`vp9` |
 | `NODE_ENV` |  | `production` にすると SDK のデバッグ出力が止まる（サービス定義で設定済み） |
 
@@ -71,8 +71,8 @@ LIVEKIT_URL=ws://127.0.0.1:7880 LIVEKIT_API_KEY=<key> LIVEKIT_API_SECRET=<secret
 | ログ | 意味 |
 |---|---|
 | `LT に接続できません` | LT へ届かない。60 秒続くと変換を全て止め、届くようになると再開する |
-| `LT がサービスキーを受け付けません` | `PREVIEW_SERVICE_KEY` が LT と違う |
-| `LT 側でプレビュー変換が未設定です` | LT の `/etc/ltcs.env` に `PREVIEW_SERVICE_KEY` が無い（または LiveKit が未設定） |
+| `LT が変換キーを受け付けません` | `PREVIEW_SERVICE_KEY` が、LT で発行した変換キーと違う（発行し直すと前のキーは無効。入れ直す） |
+| `LT の台帳で、この中継サーバが停止中です` | サーバ管理の画面で、その中継サーバの状態が「停止」になっている（「使用中」に戻すと再開する） |
 | `送出先へ接続できません` / `… を受信できません` | LiveKit に届かない。`LIVEKIT_URL_OVERRIDE` と LiveKit の稼働を確かめる |
 | `変換中 N 本・CPU …%` | 1 分ごとの状況（変換している間だけ） |
 

@@ -1,7 +1,7 @@
 # v2 大規模改修 仕様書群（マルチテナント・アカウント・マルチトラック・中継サーバ複数化・PWA）
 
 - status: **approved**（2026-11-29 決定事項がすべて確定。第 1 段階の実装（W1〜W13）は 2026-11-30 に済み、同日 lt へ配置（切替済み。[10](10_migration_cutover.md) §10）。実機での確認は利用者が行う）
-- updated: 2026-12-01（第 5 版: 切替の後に決めたことを決定事項へ反映（外部 SSO の前倒し＝D-08・D-17、メールアドレスの示し方＝D-16、`0002_step2.sql` の適用＝D-20）。第 4 版（2026-11-30）: 第 1 段階の実装が済んだことを反映。利用マニュアルは [../usersmanual/](../usersmanual/README.md)、セキュリティの点検は [../03_security/security_audit.md](../03_security/security_audit.md) §13）
+- updated: 2026-12-03（第 6 版: 構築手順（[13](13_setup.md)）を足した。第 5 版（2026-12-01）: 切替の後に決めたことを決定事項へ反映（外部 SSO の前倒し＝D-08・D-17、メールアドレスの示し方＝D-16、`0002_step2.sql` の適用＝D-20）。第 4 版（2026-11-30）: 第 1 段階の実装が済んだことを反映。利用マニュアルは [../usersmanual/](../usersmanual/README.md)、セキュリティの点検は [../03_security/security_audit.md](../03_security/security_audit.md) §13）
 - 対象: lt_comment_scroll 全体（サーバ・画面・DB・周辺サービス・現場の機器との接点）
 - **文書の中の固有の値について**（2026-12-03）: 公開に向けて、ホスト名・IP アドレス・テナントの名前・大会の URL の名前などは、例示用の値（`lt.example.com`・`203.0.113.10`・`demo`・`demoEvent004` など）に置き換えてある。配置の記録（[10](10_migration_cutover.md) §10）も同じで、当時の実際の値ではない。設計・手順・日時はそのまま。
 - ブランチ: `v2`（v1 の最後は `v1-final` タグ）
@@ -42,6 +42,7 @@
 | 10 | [10_migration_cutover.md](10_migration_cutover.md) | v1 からの移行と切替（停止あり）・ロールバック |
 | 11 | [11_general_elements.md](11_general_elements.md) | 一般的に必要な要素と、その段階の割り振り |
 | 12 | [12_implementation_plan.md](12_implementation_plan.md) | 段階計画（第 1・第 2・第 3 段階）・テスト計画・リスク |
+| 13 | [13_setup.md](13_setup.md) | 構築手順（新しいサーバに入れる: OS のユーザ・DB・設定・起動・最初の管理者・中継サーバ・更新・うまくいかないとき） |
 
 ## 3. 決定事項（すべて確定）
 

@@ -15,6 +15,7 @@ LT（ライトニングトーク）大会向けの、リアルタイムのコメ
 
 文書:
 
+- **構築手順（v2）**: [`doc/v2/13_setup.md`](doc/v2/13_setup.md)（新しいサーバに入れる・更新する）
 - **仕様（v2）**: [`doc/v2/`](doc/v2/README.md)（要件・構成・認証・権限・DB・API・中継サーバ・デバイス・画面と PWA・移行・実装の計画）
 - **利用マニュアル（v2）**: [`doc/usersmanual/`](doc/usersmanual/README.md)（役割ごとの使い方。v1 の版は [`v1.md`](doc/usersmanual/v1.md)）
 - **セキュリティの点検の記録**: [`doc/03_security/security_audit.md`](doc/03_security/security_audit.md)（§v2）
@@ -22,35 +23,37 @@ LT（ライトニングトーク）大会向けの、リアルタイムのコメ
 
 ## 技術構成
 
-- サーバ: Node.js（22.12 以上。本番の lt は 26）＋ Express ＋ Socket.IO（単一プロセス）
+- サーバ: Node.js（22.12 以上）＋ Express ＋ Socket.IO（単一プロセス）
 - DB: **PostgreSQL 18**（行単位セキュリティでテナントを分ける。アプリの接続は ltcs_app／ltcs_system の 2 系統、表の所有者は ltcs_owner）
 - 認証: パスキー（`@simplewebauthn/server`）。セッションは HttpOnly の Cookie
 - 配信: LiveKit（`livekit-server-sdk`。トークンの署名・Webhook の検証・照合は LT が行う）
 - フロント: 素の HTML/CSS/JavaScript（ビルド工程なし）。PWA（manifest・Service Worker）
 - 発表者モニター（任意）: 画面の合成に `@napi-rs/canvas`（既製のバイナリ。`optionalDependencies`）と同梱のフォント（`assets/fonts/`）
 
-## 本番の配置（lt。/opt 直置き・systemd）
+## 構築（/opt 直置き・systemd）
 
-手順の全体は [`doc/v2/10_migration_cutover.md`](doc/v2/10_migration_cutover.md) §4（v1 からの切替）。要点:
+**手順は [`doc/v2/13_setup.md`](doc/v2/13_setup.md)**（何も無いサーバから、最初の管理者がログインできるまで。更新の手順・うまくいかないときも）。流れ:
 
-1. PostgreSQL 18 に 3 つのロールと DB を作る（[`doc/v2/05_database.md`](doc/v2/05_database.md) §5.1）。
-2. `/opt/lt_comment_scroll` に展開して `npm ci --omit=dev`。
-3. `/etc/ltcs.env`（[`deploy/ltcs.env.example`](deploy/ltcs.env.example)。root:ltcs 0640）と `/etc/ltcs-owner.env`（`DATABASE_OWNER_URL`。root だけ）を置く。
-4. CLI のラッパー `deploy/ltcs` を `/usr/local/bin/ltcs` に置き、`sudo ltcs migrate`。
-5. systemd の単位: `ltcs.service`（本体）・`ltcs-purge.timer`（毎日の掃除）・`ltcs-backup.timer`（バックアップ。先にグループ `ltcs-backup` と `/var/backups/ltcs` を作る）。各ファイルの先頭に導入の手順がある。
-6. 最初のサーバ管理者を作る（[`doc/v2/03_accounts_auth.md`](doc/v2/03_accounts_auth.md) §15）:
-   `sudo ltcs tenant create …` → `sudo ltcs media-server add …` → `sudo ltcs invite create …` → 招待リンクから登録 → `sudo ltcs user promote <自分>` → `sudo ltcs tenant add-admin <slug> <自分>`。v1 から移すときは `sudo ltcs migrate-v1 …`（テナントと中継サーバも作られる）。
+1. OS のユーザ `ltcs` を作り、`/opt/lt_comment_scroll` に展開して `npm ci --omit=dev`。CLI のラッパー `deploy/ltcs` を `/usr/local/bin/ltcs` に置く。
+2. PostgreSQL 18 に 3 つのロールと DB を作る（パスワードは URL に埋め込むので、記号の無い値に。例 `openssl rand -hex 24`）。
+3. `/etc/ltcs.env`（[`deploy/ltcs.env.example`](deploy/ltcs.env.example)。root:ltcs 0640）と `/etc/ltcs-owner.env`（`DATABASE_OWNER_URL`。root だけ）を置き、`sudo ltcs migrate`。
+4. systemd の単位: `ltcs.service`（本体）・`ltcs-purge.timer`（毎日の掃除）・`ltcs-backup.timer`（バックアップ。先にグループ `ltcs-backup` と `/var/backups/ltcs` を作る）。
+5. 最初のサーバ管理者を作る:
+   `sudo ltcs tenant create …` → `sudo ltcs invite create …` → 招待リンクから登録 → `sudo ltcs user promote <自分>` → `sudo ltcs tenant add-admin <slug> <自分>`。
+6. 中継サーバ（LiveKit）をつなぐ: `sudo ltcs media-server add …` → `sudo ltcs media-server test <名前>` → `sudo ltcs media-server allow <名前> --tenant <slug> --default`（これが無いと演目を作れない）。LiveKit の側には Webhook の送り先を設定する。
 7. サーバ管理の画面（`/sys`）で、利用規約・プライバシーポリシー（ひな形を読み込んで書き換える）とサイト名を設定する。
 
-CLI の一覧は `sudo ltcs help`。
+CLI の一覧は `sudo ltcs help`。v1 から移すときは [`doc/v2/10_migration_cutover.md`](doc/v2/10_migration_cutover.md)（`sudo ltcs migrate-v1 …`。テナントと中継サーバも作られる）。
 
 ## Docker Compose で起動（手元の確認・別の環境向け）
 
 ```bash
-cp .env.example .env          # パスワード（4 つ）とマスターキーを埋める
+cp .env.example .env          # パスワード（4 つ。記号の無い値に。例 openssl rand -hex 24）とマスターキーを埋める
 docker compose up -d --build  # db（初回にロールと DB を作る）→ migrate（表を作る）→ app
 docker compose exec app node src/cli.js tenant create --slug demo --name Demo
 ```
+
+続き（招待リンク・最初の管理者・中継サーバ）は [`doc/v2/13_setup.md`](doc/v2/13_setup.md) §8・§9 と同じ（`sudo ltcs …` を `docker compose exec app node src/cli.js …` に読み替える）。
 
 - パスキーは HTTPS か `http://localhost` でしか使えない。公開するときは前段で TLS を終端し、`PUBLIC_ORIGIN` をその URL にする。
 - 更新は `docker compose run --rm migrate` のあと `docker compose up -d --build app`。
@@ -92,7 +95,7 @@ npm test       # PostgreSQL の initdb・pg_ctl・pg_dump・psql が PATH に要
 src/            サーバ（app・server・config・cli、auth 認証・authz 権限・db・domain 業務・http API と画面のルート・
                 media 中継サーバ・realtime Socket.IO・services・lcd 発表者モニターの描画）
 public/         画面（HTML・js・css・icons・sw.js・legal/ 規約のひな形）
-deploy/         本番の配置（systemd の単位・CLI のラッパー・バックアップ・env の例・docker/ の初期化）
+deploy/         サーバへの配置（systemd の単位・CLI のラッパー・バックアップ・env の例・docker/ の初期化・kiosk/）
 test/           試験（node:test）
 doc/            文書（v2/ が現行の仕様）
 assets/         発表者モニターの画面に使うフォント（Source Han Sans JP Bold・SIL Open Font License 1.1）

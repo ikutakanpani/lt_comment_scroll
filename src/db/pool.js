@@ -18,8 +18,27 @@ const { Pool, Client } = require('pg');
  * @param {{appUrl: string, systemUrl: string, appMax?: number, systemMax?: number, realtimeMax?: number, waitMs?: number}} opts
  * @returns {{app: import('pg').Pool, system: import('pg').Pool, systemRealtime: import('pg').Pool, end: () => Promise<void>}}
  */
+/**
+ * 接続文字列（postgres://…）が URL として読めるかを先に確かめる。読めないと、pg は「Invalid URL」としか言わず、
+ * どの設定のどこが悪いのか分からない（パスワードに / ? # があると起きる。openssl rand -base64 の出力には / が入りうる）。
+ * 値（パスワード）はメッセージに出さない。postgres:// で始まらない書き方（ソケットのパスなど）は、そのまま pg に任せる。
+ * @param {string} name 設定の名前（メッセージ用）
+ * @param {string} url
+ */
+function assertDbUrl(name, url) {
+  if (!/^postgres(ql)?:\/\//i.test(String(url || ''))) return;
+  try {
+    new URL(url); // eslint-disable-line no-new
+  } catch {
+    throw new Error(`${name} を URL として読めません。パスワードに / ? # などの記号があるときは、記号の無い値（例: openssl rand -hex 24）に`
+      + '作り直すか、%2F のように書き換えてください');
+  }
+}
+
 function createPools({ appUrl, systemUrl, appMax = 10, systemMax = 4, realtimeMax = 4, waitMs = 5000 } = {}) {
   if (!appUrl || !systemUrl) throw new Error('DATABASE_URL と DATABASE_SYSTEM_URL が要ります');
+  assertDbUrl('DATABASE_URL', appUrl);
+  assertDbUrl('DATABASE_SYSTEM_URL', systemUrl);
   // 時刻は UTC で扱う（表示は大会のタイムゾーン）。トランザクションの放置は 10 秒で切る。
   const common = { idle_in_transaction_session_timeout: 10000, options: '-c timezone=UTC' };
   const app = new Pool({ connectionString: appUrl, max: appMax, application_name: 'ltcs-app', statement_timeout: 5000, ...common });
@@ -52,6 +71,7 @@ function createPools({ appUrl, systemUrl, appMax = 10, systemMax = 4, realtimeMa
  */
 function createCliPool(systemUrl) {
   if (!systemUrl) throw new Error('DATABASE_SYSTEM_URL が要ります');
+  assertDbUrl('DATABASE_SYSTEM_URL', systemUrl);
   const pool = new Pool({ connectionString: systemUrl, max: 1, application_name: 'ltcs-cli', options: '-c timezone=UTC' });
   pool.on('error', (e) => console.error(`[db:cli] 接続のエラー: ${e.message}`));
   return pool;
@@ -64,4 +84,4 @@ async function createListenClient(url) {
   return client;
 }
 
-module.exports = { createPools, createCliPool, createListenClient };
+module.exports = { createPools, createCliPool, createListenClient, assertDbUrl };

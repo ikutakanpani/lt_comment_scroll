@@ -371,15 +371,15 @@ IdP --(GET)--> /auth/sso/{idp}/callback  -->  LT: Cookie と state を確かめ�
 
 ## 15. 初期構築（ブートストラップ）
 
-アカウントが 1 つも無い状態から、最初のサーバ管理者を作る手順（v1 からの移行時も同じ）。
+アカウントが 1 つも無い状態から、最初のサーバ管理者を作る手順（v1 からの移行時も同じ）。コマンドつきの手順は [13](13_setup.md) §8・§9。
 
 1. `ltcs migrate`
-2. テナントを作る: 移行なら `ltcs migrate-v1 …`（既定テナントと中継サーバ VM1 も作られる）、新規なら `ltcs tenant create …` と `ltcs media-server add …`
+2. テナントを作る: 移行なら `ltcs migrate-v1 …`（既定テナントと中継サーバ VM1 も作られ、テナントの既定になる）、新規なら `ltcs tenant create …` と `ltcs media-server add …` → `ltcs media-server allow <サーバ> --tenant <slug> --default`（テナントに使わせて既定にする。これが無いと、演目を作るときに「中継サーバが割り当てられていません」になる。2026-12-03 に明記）
 3. `ltcs invite create --tenant <slug> --approval auto --expires 1d --max-uses 1` で招待リンクを出す
 4. そのリンクから自分のアカウントを登録する（メールアドレス・ニックネーム → パスキー）
 5. `ltcs user promote <自分>` でサーバ管理者に昇格
 6. `ltcs tenant add-admin <slug> <自分>` でテナント管理者に指名
-7. ログインし直すと、サーバ管理（`/sys`）とテナント管理（`/t/<slug>/admin`）が使える
+7. 画面を開き直すと、サーバ管理（`/sys`）とテナント管理（`/t/<slug>/admin`）が使える（権限は要求ごとに確かめるので、ログインし直さなくてよい。2026-12-03 に実際の動きに合わせて直した）
 8. 自分のパスキーを 2 つ以上の端末に登録しておく（サーバ管理者の回復は CLI だけ）
 
 ## 16. 通知（メールは使わない）

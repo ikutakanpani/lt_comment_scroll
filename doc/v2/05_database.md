@@ -845,7 +845,7 @@ CREATE TRIGGER t_audit_append BEFORE UPDATE OR DELETE ON audit_logs
 - ファイル: `src/db/migrations/NNNN_名前.sql`（4 桁の連番）。`ltcs migrate` が ltcs_owner で番号順に、1 ファイル＝ 1 トランザクションで適用する。最初の形は `0001_init.sql`、第 2 段階の機能が使う表は `0002_step2.sql`（表の追加だけ。§4.2）、利用開始の後の追加は `0003_track_viewer_video.sql`（§4.4）・`0004_sso_providers.sql`（§4.5）・`0005_program_presenter_edit.sql`（§4.6）。**0001〜0005 はどれも第 1 段階で適用済み**（今の版は 5。0001・0002 は切替のとき、0003〜0005 はその後の配置で流した。どれも 2026-11-30。[10](10_migration_cutover.md) §10）。0002 は表を先に用意しただけで、機能は第 2 段階。第 2 段階で表や列を足すときは、新しい番号（0006 以降）のファイルにする。
 - 記録: `schema_migrations (version int PRIMARY KEY, name text, checksum text, applied_at timestamptz)`。**適用済みのファイルの内容が変わっていたら（チェックサム不一致）止める**（適用済みのファイルは直さず、新しい番号で直す）。
 - 起動時: アプリは DB の版がコードの期待と一致するかだけを確かめ、ずれていれば起動しない（自動で DDL を流さない）。実装: `src/db/migrate.js` の `assertSchemaCurrent`（`src/server.js` が ltcs_system で呼ぶ。`ltcs migrate` が `schema_migrations` の読み取りを ltcs_system に許す。アプリは読むだけだが、`schema_migrations` は 0001 より先に作るので、§5.2 の一括の付与（`ALL TABLES`）がこの表にも効き、ltcs_system は書き込みの権限も持つ。ltcs_system はもともと全部の表に書けるロールである。§5.1）。
-- 前進だけ（down は書かない）。戻すときはバックアップから復元する（§9）。適用の前には必ず `ltcs backup --label before-migrate` を取る（デプロイ手順に入れる）。
+- 前進だけ（down は書かない）。戻すときはバックアップから復元する（§9）。適用の前には必ず `ltcs backup --label before-migrate` を取る（更新の手順に入れてある。[13](13_setup.md) §12）。
 
 ## 8. 接続とサーバの設定
 
