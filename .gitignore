@@ -2,3 +2,6 @@ node_modules/
 data/
 .env
 *.log
+
+# 参加用 QR コード画像（大会ごとの運用データ。slug を含むため Git では管理しない）
+public/qr/

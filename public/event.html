@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0f1419" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <title>大会 — LT Comment Scroll</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body data-shell>
+  <main class="app page">
+    <header class="topbar">
+      <strong id="e-title">…</strong>
+    </header>
+    <div id="e-guest" class="notice-bar hidden"></div>
+    <!-- オンエアが替わった知らせ（トラックが 2 つ以上・自動切替が OFF のとき。09 §2.7） -->
+    <div id="e-onair" class="notice-bar hidden" role="status"></div>
+    <section class="sect">
+      <p id="e-when" class="muted"></p>
+      <p id="e-desc" class="pre"></p>
+      <p id="e-notice" class="notice hidden"></p>
+    </section>
+    <section class="sect"><div id="e-tracks" class="rooms"></div></section>
+    <p id="e-msg" class="alert bad hidden" role="alert"></p>
+  </main>
+  <script src="/socket.io/socket.io.js"></script>
+  <script type="module" src="/js/shell.js"></script>
+  <script type="module" src="/js/event.js"></script>
+</body>
+</html>

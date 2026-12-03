@@ -1,0 +1,17 @@
+# LT Comment Scroll v2 — 期限切れのデータの削除（ltcs-purge.timer から毎日）。仕様: doc/v2/05_database.md §10
+#   ラッパー（/usr/local/bin/ltcs）が /etc/ltcs.env を読み、ltcs ユーザで `node src/cli.js purge` を動かす。
+#   件数は journal と監査ログ（system.purge）に残る。
+# 導入:  sudo cp deploy/ltcs-purge.service deploy/ltcs-purge.timer /etc/systemd/system/
+#        sudo systemctl daemon-reload && sudo systemctl enable --now ltcs-purge.timer
+# 確認:  sudo ltcs purge --dry-run（消す件数だけ出す）／ journalctl -u ltcs-purge
+[Unit]
+Description=LT Comment Scroll purge of expired data
+After=postgresql.service
+Requires=postgresql.service
+
+[Service]
+Type=oneshot
+# ラッパーは root で起動し、ltcs ユーザに切り替えて動かす（deploy/ltcs）
+ExecStart=/usr/local/bin/ltcs purge
+Environment=SUDO_USER=systemd
+Nice=10

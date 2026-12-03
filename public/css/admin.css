@@ -1,0 +1,176 @@
+/* 管理画面（サーバ管理・テナント管理・大会の管理）の並べ方と見た目。仕様: doc/v2/09_portal_pwa.md §3.2・§3.3
+   共通の部品（.arows・.arow・.create-box・.fgroup・.save-bar・.form-grid）は style.css。ここは 3 つの画面だけのもの。
+   見出しの段: 画面の題名（h1）→ 一覧の見出し（.list-title）→ まとまりの見出し（.fgroup-title）。
+   ボタン: 塗りは 1 つのまとまりに 1 つ（作る欄の「作成」・保存の帯の「保存」など）。行の主な操作は枠だけ（.go は文字の色で目立たせる）。
+   削除などは行に赤い塗りで並べず、「…」の中の赤い文字（common.js の popMenu）。 */
+
+/* ---- 区分の中の並び ---- */
+.admin-wrap > .head { margin-bottom: 14px; }
+.admin-wrap details.create-box > summary.btn { padding: 8px 14px; font-size: 14px; }
+.admin-wrap .list-title {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px;
+  margin: 22px 0 8px; padding: 0; border: 0; font-size: 15px; font-weight: 800; line-height: 1.4;
+}
+.admin-wrap .list-title small { font-weight: 400; }
+.admin-wrap section > .list-title:first-child,
+.admin-wrap section > div:first-child > .list-title:first-child { margin-top: 10px; }
+
+/* ふだんは畳んでおく一覧（失効・期限切れのリンク・却下と参加禁止） */
+details.list-fold { margin: 0 0 16px; }
+details.list-fold > summary { cursor: pointer; list-style: none; color: var(--text-dim); margin: 18px 0 8px; }
+details.list-fold > summary::-webkit-details-marker { display: none; }
+/* 山形の印は線で描く（▸ などの記号は、フォントによって豆腐になる） */
+details.list-fold > summary::before {
+  content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 8px 0 2px;
+  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg);
+  transition: transform 0.12s ease; align-self: center;
+}
+details.list-fold[open] > summary::before { transform: rotate(45deg); }
+details.list-fold > summary:hover { color: var(--text); }
+
+/* 作る欄の中 */
+.create-body > .row { margin-top: 6px; }
+.create-body > p.muted { margin: 4px 0 10px; line-height: 1.5; }
+.create-body > .row:first-child { margin-top: 0; }
+/* 1 行で足す欄（トラック・演目）: 入力を横に並べる（狭い画面では折り返す） */
+.create-body .row > input { width: auto; flex: 1 1 180px; min-width: 0; }
+.create-body .row > input.grow { flex: 2 1 260px; }
+
+/* ---- 一覧の行（admin-kit の rowItem）---- */
+.arow-title > strong { font-size: 15px; }
+.arow-title h3 { margin: 0; font-size: 16px; display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; }
+/* 長い札（オンエア中の演目の題名・大会の名前）は行の幅で切る（スマホで横にはみ出さない） */
+.arow-title .pill { max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+/* 中性の札（補足の状態）・ロールの札。状態は色だけでなく文字で示す（09 §3） */
+.admin-wrap .pill:not(.visible):not(.off):not(.role) { background: var(--surface-2); color: var(--text-dim); }
+.pill.role { background: rgba(91, 140, 255, 0.14); color: var(--link); }
+/* 行の主な操作（枠だけ。文字の色で目立たせる） */
+.btn.ghost.go { color: var(--link); border-color: var(--accent); }
+/* 行を開く・閉じるのボタン（下向き・上向きの山形を線で描く） */
+.arow-toggle::after {
+  content: ''; display: inline-block; width: 5px; height: 5px; margin: 0 1px 0 7px; vertical-align: 3px;
+  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg);
+}
+.arow-toggle[aria-expanded="true"]::after { transform: rotate(-135deg); vertical-align: 0; }
+/* 行の頭の並べ替え（▲▼） */
+.arow-order { display: flex; flex-direction: column; gap: 3px; flex: none; align-self: center; }
+.arow-order .btn { padding: 1px 9px; font-size: 11px; line-height: 1.35; }
+/* オンエア中の演目の行 */
+.arow.onair { box-shadow: inset 4px 0 0 var(--ok); }
+/* 行の中のリンク（招待・ゲスト参加。あとからも写せる）。行の主な操作として「コピー」と並べる */
+.link-copy { flex-wrap: nowrap; gap: 6px; }
+.admin-wrap .link-copy input { width: 17em; min-width: 0; font-size: 12px; padding: 6px 8px; }
+.link-copy .btn { flex: none; }
+/* 作ったばかりの行（少しの間だけ色を付ける。地の色は変えず、内側の影で重ねる＝開いた行の地とぶつからない） */
+@keyframes arow-fresh {
+  from { box-shadow: inset 4px 0 0 var(--accent), inset 0 0 0 999px rgba(91, 140, 255, 0.18); }
+  to { box-shadow: inset 4px 0 0 transparent, inset 0 0 0 999px transparent; }
+}
+.arow.fresh { animation: arow-fresh 3s ease-out; }
+
+/* ---- 行を開いた中身 ---- */
+.arow-body > p.muted:first-child { margin-top: 0; }
+.arow-body .fgroup { padding: 10px 0 4px; }
+.arow-body .fgroup:first-child { padding-top: 0; }
+.arow-body .fgroup-title { font-size: 13px; margin-bottom: 6px; }
+.arow-body .fgroup > p.muted { margin: -2px 0 8px; line-height: 1.5; }
+.panel-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px 28px; }
+.panel-grid > .fgroup { border-top: 0; padding: 0 0 8px; }
+.panel-grid > .fgroup + .fgroup { border-top: 1px dashed var(--border); padding-top: 10px; }
+.panel-grid > .wide { grid-column: 1 / -1; } /* 欄の多いまとまり（デバイスの割当）は全幅 */
+.panel-grid > .dev-code { margin: 0; font-size: 12px; } /* デバイスの識別子（開いた欄の下に小さく） */
+
+/* ===== 一覧から人を選ぶダイアログ（admin-kit の pickPerson。09 §7.10）=====
+   知らせ（.alert.toast の 55）より下・下のタブ（40）より上。スマホは下から出る板、PC は中央の箱。一覧だけが中でスクロールする */
+body.picker-open { overflow: hidden; }
+.picker { position: fixed; inset: 0; z-index: 50; display: flex; align-items: flex-end; justify-content: center; }
+.picker-back { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.45); }
+.picker-panel {
+  position: relative; display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 560px;
+  height: min(640px, 86dvh); padding: 14px 16px calc(14px + env(safe-area-inset-bottom));
+  background: var(--surface); border: 1px solid var(--border); border-radius: 16px 16px 0 0; box-shadow: var(--shadow);
+}
+.picker-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.picker-head h2 { margin: 0; font-size: 16px; line-height: 1.4; overflow-wrap: anywhere; }
+.picker-head .btn { flex: none; }
+.picker-x { font-size: 18px; line-height: 1; padding: 4px 10px; }
+.picker-q {
+  width: 100%; padding: 10px 12px; font: inherit; font-size: 16px; color: var(--text);
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm);
+}
+.picker-q:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.picker-list { flex: 1; min-height: 0; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); overscroll-behavior: contain; }
+.picker-note { margin: 0; padding: 16px 12px; }
+.picker-row {
+  display: flex; align-items: center; gap: 12px; width: 100%; padding: 9px 12px; text-align: left;
+  background: none; border: 0; border-bottom: 1px solid var(--border); color: var(--text); font: inherit; cursor: pointer;
+}
+.picker-row:last-child { border-bottom: 0; }
+.picker-row:hover:not(:disabled), .picker-row:focus-visible { background: var(--surface-2); outline: none; }
+.picker-row:focus-visible { box-shadow: inset 3px 0 0 var(--accent); }
+.picker-who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.picker-who strong { font-size: 14px; overflow-wrap: anywhere; }
+.picker-who .muted { font-size: 12px; overflow-wrap: anywhere; }
+.picker-act { flex: none; font-size: 13px; font-weight: 700; color: var(--accent); }
+.picker-row.taken { cursor: default; }
+.picker-row.taken .picker-who { opacity: 0.6; }
+.picker-row.taken .picker-act { color: var(--ok); }
+.picker-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.picker-count { font-size: 12.5px; }
+@media (min-width: 640px) {
+  .picker { align-items: center; padding: 24px; }
+  .picker-panel { border-radius: 16px; padding-bottom: 14px; height: min(640px, 100%); }
+}
+@media (min-width: 1100px) {
+  .panel-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 14px; }
+  .panel-grid.two > .fgroup + .fgroup { border-top: 0; padding-top: 0; }
+}
+/* 中身の中の入力・選択は、中身の幅に合わせる（全幅に伸ばさない） */
+.arow-body .row > select,
+.arow-body .row > input[type="text"], .arow-body .row > input[type="search"], .arow-body .row > input[type="number"] {
+  width: auto; flex: 1 1 200px; min-width: 0; max-width: 420px;
+}
+.arow-body .row + .row, .arow-body .form-grid + .row, .arow-body .field + .row { margin-top: 8px; }
+.arow-body .check { margin: 2px 12px 6px 0; }
+.tags { display: flex; flex-wrap: wrap; align-items: center; margin-bottom: 4px; }
+.tags > .muted { margin: 0 0 8px; }
+
+/* ---- 長い設定（大会の情報・テナントの設定・サーバの設定）: 見出しで分け、PC は 2 列。変えたら下の帯で保存 ---- */
+.settings-form {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 18px 18px 6px; margin-bottom: 16px;
+}
+.settings-form > .fgroup:last-of-type { padding-bottom: 10px; }
+.settings-form > .save-bar { margin: 0 -6px 12px; }
+.fgroup > .check, .fgroup .form-grid .check { margin: 0 0 12px; }
+.fgroup > p.muted { margin: -4px 0 10px; line-height: 1.5; }
+.fgroup .tmpl { margin: -2px 0 12px; }
+@media (min-width: 700px) {
+  .form-grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .form-grid.two > .span2 { grid-column: 1 / -1; }
+}
+@media (max-width: 699.98px) {
+  .form-grid.two { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---- トラック（大会の管理）: 頭の行・演目の行・演目を足す欄を 1 つの枠に ---- */
+.tr-block {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+  margin-bottom: 18px; overflow: hidden;
+}
+.tr-block > * + * { border-top: 1px solid var(--border); }
+.tr-block > .arows { border-left: 0; border-right: 0; border-bottom: 0; border-radius: 0; margin: 0; background: transparent; }
+.tr-block > .arows:first-child { border-top: 0; }
+.tr-block > .arows > .arow { border-radius: 0; }
+.tr-block > .tr-head > .arow:not(.open) { background: var(--surface-2); }
+.tr-block > p.muted { margin: 0; padding: 12px 14px; }
+.tr-block > details.create-box { margin: 0; padding: 10px 14px; }
+.tr-block .create-body { padding: 12px; }
+
+/* ---- スマホ ---- */
+@media (max-width: 600px) {
+  .settings-form { padding: 14px 14px 4px; }
+  .arow-head { padding: 10px 12px; }
+  .arow-body { padding: 10px 12px 12px; }
+  .admin-wrap .link-copy input { width: 13em; }
+}

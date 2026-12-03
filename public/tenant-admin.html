@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0f1419" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <title>テナント管理 — LT Comment Scroll</title>
+  <link rel="stylesheet" href="/css/style.css" />
+  <link rel="stylesheet" href="/css/admin.css" />
+</head>
+<body data-shell>
+  <main class="admin-wrap">
+    <div class="head">
+      <h1 id="ta-title">テナント管理</h1>
+    </div>
+    <nav id="ta-tabs" class="row tabs"></nav>
+    <p id="ta-msg" class="alert hidden" role="alert"></p>
+    <div id="ta-secret"></div>
+
+    <!-- 区分ごとに: 作る欄（畳む）→ 一覧（1 行 1 件）。09 §3.2 -->
+    <section id="tab-events">
+      <details id="ta-ev-new" class="create-box">
+        <summary class="btn ghost">＋ 大会を作る</summary>
+        <div class="create-body">
+          <div class="form-grid two">
+            <label class="field"><span>大会の名前</span><input id="ta-ev-title" type="text" maxlength="100" /></label>
+            <label class="field"><span>URL の名前（英数字・_・-。空なら自動）</span><input id="ta-ev-slug" type="text" maxlength="40" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" /></label>
+            <label class="field"><span>開始</span><input id="ta-ev-starts" type="datetime-local" /></label>
+            <label class="field"><span>終了</span><input id="ta-ev-ends" type="datetime-local" /></label>
+          </div>
+          <p class="muted">作った大会は「下書き」です。準備ができたら、一覧の「…」から公開してください。</p>
+          <div class="row"><button id="ta-ev-create" class="btn" type="button">作成</button></div>
+        </div>
+      </details>
+      <div id="ta-events"></div>
+    </section>
+
+    <section id="tab-members" class="hidden">
+      <p id="ta-email-note" class="muted"></p>
+      <div id="ta-pending"></div>
+      <div id="ta-members"></div>
+      <div id="ta-blocked"></div>
+    </section>
+
+    <section id="tab-invites" class="hidden">
+      <details id="ta-inv-new" class="create-box">
+        <summary class="btn ghost">＋ 招待リンクを作る</summary>
+        <div class="create-body">
+          <p class="muted">リンクを受け取った人が、このテナントに参加できます。</p>
+          <div class="form-grid two">
+            <label class="field"><span>名前（管理用。例「2026 年 12 月の告知」）</span><input id="ta-inv-label" type="text" maxlength="64" /></label>
+            <label class="field"><span>参加の承認</span>
+              <select id="ta-inv-mode"><option value="manual">管理者が承認する</option><option value="auto">自動で承認する</option></select></label>
+            <label class="field"><span>有効期間（日。最長 180 日）</span><input id="ta-inv-days" type="number" min="1" max="180" value="14" /></label>
+            <label class="field"><span>使える回数（空なら無制限）</span><input id="ta-inv-max" type="number" min="1" /></label>
+          </div>
+          <div class="row"><button id="ta-inv-create" class="btn" type="button">作成</button></div>
+        </div>
+      </details>
+      <div id="ta-invites"></div>
+    </section>
+
+    <section id="tab-guests" class="hidden">
+      <details id="ta-gl-new" class="create-box">
+        <summary class="btn ghost">＋ ゲスト参加リンクを作る</summary>
+        <div class="create-body">
+          <p class="muted">アカウントなしで、その大会だけに参加できるリンクです。</p>
+          <div class="form-grid two">
+            <label class="field"><span>大会</span><select id="ta-gl-event"></select></label>
+            <label class="field"><span>名前（管理用。例「会場 QR」）</span><input id="ta-gl-label" type="text" maxlength="64" /></label>
+            <label class="field"><span>有効期間（日。空なら大会の終わりまで・最長 30 日）</span><input id="ta-gl-days" type="number" min="1" max="30" placeholder="大会の終わりまで" /></label>
+            <label class="field"><span>使える回数（空なら無制限）</span><input id="ta-gl-max" type="number" min="1" /></label>
+          </div>
+          <div class="row"><button id="ta-gl-create" class="btn" type="button">作成</button></div>
+        </div>
+      </details>
+      <div id="ta-guests"></div>
+    </section>
+
+    <section id="tab-devices" class="hidden">
+      <details id="ta-dv-new" class="create-box">
+        <summary class="btn ghost">＋ デバイスを登録する</summary>
+        <div class="create-body">
+          <div class="form-grid two">
+            <label class="field"><span>種類</span>
+              <select id="ta-dv-kind">
+                <option value="kiosk">会場モニター（キオスク）</option>
+                <option value="nanokvm">映像の入力（NanoKVM）</option>
+                <option value="overlay">PIP の画像の送出（オーバーレイ）</option>
+                <option value="lcd">発表者モニター（IoT 液晶）</option>
+              </select></label>
+            <label class="field"><span>名前</span><input id="ta-dv-name" type="text" maxlength="64" placeholder="例 会場A 右モニター" /></label>
+            <label id="ta-dv-server-box" class="field hidden"><span>ホームの中継サーバ</span><select id="ta-dv-server"></select></label>
+            <label id="ta-dv-iot-box" class="field hidden"><span>IoT 番号</span><select id="ta-dv-iot"></select></label>
+          </div>
+          <div class="row"><button id="ta-dv-create" class="btn" type="button">登録</button></div>
+        </div>
+      </details>
+      <div id="ta-devices"></div>
+    </section>
+
+    <!-- 設定: 見出しで分けて、変えたら下の帯（保存・元に戻す）。帯は JS が #ta-set-form の最後に足す -->
+    <section id="tab-settings" class="hidden">
+      <div id="ta-set-form" class="settings-form">
+        <section class="fgroup">
+          <h3 class="fgroup-title">コメント</h3>
+          <div class="form-grid two">
+            <div>
+              <label class="field"><span>投稿の注意書き</span><textarea id="ta-set-notice" data-draft="ta-set-notice" rows="4" maxlength="2000"></textarea></label>
+              <label class="check"><input id="ta-set-notice-default" data-draft="ta-set-notice-default" type="checkbox" /><span>サーバの既定の注意書きを使う</span></label>
+            </div>
+            <label class="field"><span>NG 語を含む投稿</span>
+              <select id="ta-set-ng" data-draft="ta-set-ng"><option value="mask">伏せ字にして出す</option><option value="block">投稿させない</option></select></label>
+          </div>
+        </section>
+        <section class="fgroup">
+          <h3 class="fgroup-title">配信と映像</h3>
+          <div class="form-grid two">
+            <label class="field"><span>配信の画質</span><select id="ta-set-quality" data-draft="ta-set-quality"></select></label>
+            <label class="field"><span>既定の中継サーバ</span><select id="ta-set-server" data-draft="ta-set-server"></select></label>
+            <label class="field span2"><span>一般参加者への映像の公開</span>
+              <select id="ta-set-video" data-draft="ta-set-video"><option value="on">公開する</option><option value="off">公開しない（運営と会場の機器だけ）</option></select>
+              <small class="muted">大会・トラックごとにも設定できます</small></label>
+            <label class="field span2"><span>発表者による自分の演目の題名・説明の編集</span>
+              <select id="ta-set-presenter-edit" data-draft="ta-set-presenter-edit"><option value="off">できない</option><option value="on">できる（発表ページから）</option></select>
+              <small class="muted">大会・演目ごとにも設定できます</small></label>
+          </div>
+        </section>
+      </div>
+      <div class="card">
+        <h3>テナント共通の NG 語</h3>
+        <p class="muted">大会ごとの NG 語は、大会の管理で設定します。</p>
+        <div id="ta-ng"></div>
+        <div class="row">
+          <input id="ta-ng-word" class="grow" type="text" maxlength="64" aria-label="NG 語" />
+          <button id="ta-ng-add" class="btn small" type="button">追加</button>
+        </div>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="/js/shell.js"></script>
+  <script type="module" src="/js/tenant-admin.js"></script>
+</body>
+</html>

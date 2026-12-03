@@ -1,38 +1,41 @@
-// 発表者画面（画面共有 → JPEG フレームを Socket.IO で送出）
+// 発表ページ（画面共有 → LiveKit で WebRTC publish）。/t/{tenant}/{event}/p/{program}/present
 //
-// getDisplayMedia の映像を canvas に間引き描画し、JPEG data URL にして
-// stream:frame で送る。画質（解像度・fps・圧縮率）は管理画面のサイト設定
-// 「ライブ配信の画質」で選ばれたプリセットを配信開始時に取得して適用する。
-// 内容が変わらないフレームは間引く（キーフレームのみ定期送信）。
+// getDisplayMedia で取得した画面を、演目の中継サーバ（LiveKit）へ H.264 で publish する。
+// v1 の配信キー（?key=）は廃止。ログインした発表者（その演目）・大会管理者だけがトークンを受け取れる
+// （POST /api/livekit/publish-token {programId}。program.publish。W7）。
+// 画質（解像度・fps・ビットレート）はトークンの応答の streamQuality（大会 → テナントの設定）で決める。
+// 音声は既定で配信しない（映像のみ）。コメントのプレビュー（流れるコメント）は Socket.IO で受ける。
 // ※ getDisplayMedia は secure context（https または localhost）必須。
-import { api, connectSocket, applyTheme, loadSiteSettings, streamQualityPreset, errorMessage } from './common.js';
-import { createDanmaku } from './danmaku.js';
+import {
+  api, ask, connectSocket, applyTheme, streamQualityPreset, errorMessage, fetchPublishToken, keepScreenOn, loadEvent, pageContext, standaloneIos,
+} from './common.js';
+import { createDanmaku, pushReflow } from './danmaku.js';
+import { Room, RoomEvent, Track, DisconnectReason } from '/vendor/livekit-client.esm.mjs';
+// iOS のみ: Safari バックグラウンド切断の延命処理。撤去手順は ios-keepalive.js 冒頭参照。
+import { startIosKeepAlive, stopIosKeepAlive } from './ios-keepalive.js';
+// 機能2 フォールバック送出（WebCodecs H.264 → WSS → Go サイドカー）。
+import { fallbackSupported, startFallbackSender, FALLBACK_MAX_FPS } from './webcodecs-sender.js';
+import { initPwa } from './pwa.js';
 
-const KEYFRAME_INTERVAL_MS = 5000; // 無変化でも最低これごとに 1 枚送る
-
-// /<slug>/present/<roomId>
-const _segs = location.pathname.split('/').filter(Boolean);
-const slug = _segs[0];
-const roomId = _segs[2];
+const ctx = pageContext();
+const programId = ctx && ctx.program;
 
 const state = {
   socket: null,
+  room: null,        // LiveKit Room（WebRTC 経路）
+  sender: null,      // フォールバック送出ハンドル（互換モード経路）
   media: null,       // MediaStream（画面共有）
-  timer: null,       // キャプチャループ
   live: false,
-  lastFrame: '',
-  lastSentAt: 0,
-  quality: streamQualityPreset('standard'), // 配信開始時にサイト設定から更新
+  quality: streamQualityPreset('standard'),
 };
 
 const preview = document.getElementById('p-preview');
 const waitBox = document.getElementById('p-wait');
 const badge = document.getElementById('p-live');
 const statBox = document.getElementById('p-stat');
-const keyInput = document.getElementById('p-key');
 const startBtn = document.getElementById('p-start');
 const stopBtn = document.getElementById('p-stop');
-const canvas = document.createElement('canvas');
+const fallbackToggle = document.getElementById('p-fallback');
 const danmaku = createDanmaku(document.getElementById('p-dm'));
 
 function setLive(liveFlag, note) {
@@ -41,128 +44,334 @@ function setLive(liveFlag, note) {
   badge.classList.toggle('on', !!liveFlag);
   startBtn.classList.toggle('hidden', liveFlag);
   stopBtn.classList.toggle('hidden', !liveFlag);
-  keyInput.classList.toggle('hidden', liveFlag);
   statBox.textContent = note || '';
-}
-
-// ===== キャプチャ =====
-function captureFrame() {
-  if (!preview.videoWidth) return null;
-  const scale = Math.min(1, state.quality.maxWidth / preview.videoWidth);
-  canvas.width = Math.round(preview.videoWidth * scale);
-  canvas.height = Math.round(preview.videoHeight * scale);
-  canvas.getContext('2d').drawImage(preview, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL('image/jpeg', state.quality.jpegQuality);
-}
-
-function tick() {
-  if (!state.live) return;
-  const frame = captureFrame();
-  if (!frame) return;
-  const now = Date.now();
-  // 内容が変わらない間はキーフレーム間隔でのみ送る（帯域節約）
-  if (frame === state.lastFrame && now - state.lastSentAt < KEYFRAME_INTERVAL_MS) return;
-  state.lastFrame = frame;
-  state.lastSentAt = now;
-  state.socket.emit('stream:frame', { roomId, frame }, (res) => {
-    if (res && res.error) statBox.textContent = `送出エラー: ${res.error.code}`;
-    else statBox.textContent = `送出中 [${state.quality.label}] ${canvas.width}×${canvas.height} / ${Math.round(frame.length / 1024)}KB`;
-  });
 }
 
 // ===== 配信開始・停止 =====
 async function start() {
-  const presenterKey = keyInput.value.trim();
-  if (!presenterKey) { keyInput.focus(); return; }
   if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
     alert('このブラウザは画面共有に対応していません（https でのアクセスが必要です）。');
     return;
   }
-  // 管理画面で設定された画質プリセットを配信開始のたびに再取得して適用
-  const site = await loadSiteSettings(true);
-  state.quality = streamQualityPreset(site.streamQuality);
+
+  // 配信トークンを取得（ログインと権限をサーバで判定。中継サーバの API Secret はサーバ内だけ）
+  let conn;
+  try {
+    conn = await fetchPublishToken(programId);
+  } catch (e) {
+    alert(e.code === 'FORBIDDEN' ? 'この演目を配信する権限がありません（大会が終了している場合も配信できません）。' : errorMessage(e.code));
+    return;
+  }
+
+  // 互換モード（WebRTC を使わない）判定。環境が WebCodecs 送出に対応していなければ中止。
+  // 送り先（サイドカー）は演目の中継サーバの「互換モードの受け口」（無いサーバでは使えない。07 §10）
+  const useFallback = !!(fallbackToggle && fallbackToggle.checked);
+  if (useFallback && !fallbackSupported()) {
+    alert('この端末は互換モード（WebCodecs H.264 送出）に対応していません。Chrome / Edge をご利用ください。');
+    return;
+  }
+  if (useFallback && !conn.fallbackUrl) {
+    showCompat(false);
+    alert('この演目の中継サーバは互換モードに対応していません。通常の配信を使ってください。');
+    return;
+  }
+
+  // 画質は大会 → テナントの設定（トークンの応答に入る）
+  state.quality = streamQualityPreset(conn.streamQuality);
+  const q = state.quality;
+
   let media;
   try {
     media = await navigator.mediaDevices.getDisplayMedia({
-      video: { frameRate: state.quality.fps, width: { ideal: 3840 } },
-      audio: false,
+      video: { frameRate: q.fps, width: { ideal: q.width }, height: { ideal: q.height } },
+      audio: useFallback ? false : !!conn.publishAudio, // 互換モードは映像のみ
     });
   } catch (e) {
     return; // ユーザーが共有選択をキャンセル
   }
-  state.socket.emit('stream:start', { roomId, presenterKey }, (res) => {
-    if (res && res.error) {
+
+  // ===== 互換モード（WebCodecs H.264 → WSS → Go サイドカー）=====
+  if (useFallback) {
+    try {
+      const videoTrack = media.getVideoTracks()[0];
+      state.sender = await startFallbackSender(videoTrack, conn, q, {
+        onClose: (reason) => { if (state.live) teardown(reason); },
+      });
+    } catch (e) {
       media.getTracks().forEach((t) => t.stop());
-      alert(res.error.code === 'FORBIDDEN' ? '配信キーが正しくありません。' : errorMessage(res.error.code));
+      alert(e && e.message ? `互換モードの開始に失敗しました（${e.message}）` : '互換モードの開始に失敗しました。');
       return;
     }
     state.media = media;
     preview.srcObject = media;
     waitBox.classList.add('hidden');
-    setLive(true);
-    state.lastFrame = '';
-    state.timer = setInterval(tick, Math.round(1000 / state.quality.fps));
-    // ブラウザ側の「共有を停止」ボタンにも追従する
+    // 互換モードは解像度固定(プリセット値)・fps 上限(FALLBACK_MAX_FPS)・固定ビットレート。
+    // プリセット表記(24fps/Mbps 等)は実挙動と異なるため互換モード専用の表記にする。
+    const compatFps = Math.min(q.fps, FALLBACK_MAX_FPS);
+    setLive(true, `配信中 [互換モード] ${q.width}×${q.height}・${compatFps}fps固定`);
     media.getVideoTracks()[0].addEventListener('ended', () => stop());
+    return;
+  }
+
+  // ===== 通常モード（LiveKit WebRTC publish）=====
+  const room = new Room();
+  bindRoomEvents(room);
+  try {
+    await room.connect(conn.url, conn.token);
+    const videoTrack = media.getVideoTracks()[0];
+    videoTrack.contentHint = 'motion'; // 動画も含むため動き優先（解像度は維持）
+    await room.localParticipant.publishTrack(videoTrack, {
+      name: 'screen',
+      source: Track.Source.ScreenShare,
+      videoCodec: 'h264',
+      videoEncoding: { maxBitrate: q.maxBitrate, maxFramerate: q.fps },
+      degradationPreference: 'maintain-resolution',
+      simulcast: false,
+    });
+    if (conn.publishAudio && media.getAudioTracks()[0]) {
+      await room.localParticipant.publishTrack(media.getAudioTracks()[0], { source: Track.Source.ScreenShareAudio });
+    }
+  } catch (e) {
+    media.getTracks().forEach((t) => t.stop());
+    try { await room.disconnect(); } catch (_) { /* ignore */ }
+    alert('配信の開始に失敗しました。');
+    return;
+  }
+
+  state.room = room;
+  state.media = media;
+  preview.srcObject = media;
+  waitBox.classList.add('hidden');
+  setLive(true, `配信中 [${q.label}] ${q.width}×${q.height}`);
+  startIosKeepAlive(); // iOS 以外では内部で無効化される（タップの中で始めていれば何もしない）
+  // ブラウザ側の「共有を停止」ボタンにも追従する
+  media.getVideoTracks()[0].addEventListener('ended', () => stop());
+}
+
+function bindRoomEvents(room) {
+  room.on(RoomEvent.Disconnected, (reason) => {
+    // 自分で止めた（teardown が先に state.room を外す）ときの切断は扱わない（「配信を停止しました」のままにする）
+    if (!state.live || state.room !== room) return;
+    if (reason === DisconnectReason.DUPLICATE_IDENTITY) {
+      teardown('別の端末が配信を開始したため停止しました');
+    } else {
+      teardown('中継サーバから切断されました');
+    }
   });
 }
 
-function teardown(note) {
-  clearInterval(state.timer);
-  state.timer = null;
+async function teardown(note) {
+  stopIosKeepAlive();
+  const sender = state.sender;
+  state.sender = null;
+  if (sender) { try { sender.stop(); } catch (e) { /* ignore */ } }
   if (state.media) state.media.getTracks().forEach((t) => t.stop());
   state.media = null;
+  const room = state.room;
+  state.room = null;
+  if (room) { try { await room.disconnect(); } catch (e) { /* ignore */ } }
   preview.srcObject = null;
   waitBox.classList.remove('hidden');
   setLive(false, note);
 }
 
 function stop() {
-  if (state.live) state.socket.emit('stream:stop', { roomId }, () => {});
   teardown('配信を停止しました');
 }
 
-// ===== Socket =====
-function bindSocket() {
-  const s = state.socket;
-  s.on('connect', () => {
-    s.emit('room:join', { roomId }, () => {});
-    // 回線断からの復帰: 共有が生きていれば配信を再開する
-    if (state.media && state.media.active) {
-      s.emit('stream:start', { roomId, presenterKey: keyInput.value.trim() }, (res) => {
-        if (res && res.error) teardown('再接続に失敗しました');
-      });
+// ===== 題名・説明の編集（発表者。テナント → 大会 → 演目の設定が「できる」のときだけ。04 §4.6）=====
+const edit = {
+  box: document.getElementById('p-edit'),
+  open: document.getElementById('p-edit-open'),
+  form: document.getElementById('p-edit-form'),
+  title: document.getElementById('p-edit-title'),
+  desc: document.getElementById('p-edit-desc'),
+  msg: document.getElementById('p-edit-msg'),
+  program: null, // {id, title, description}（GET …/own）
+};
+const ownUrl = () => `${ctx.apiBase}/programs/${encodeURIComponent(programId)}/own`;
+
+function setTitle(title) {
+  document.getElementById('p-title').textContent = `${title}（発表）`;
+}
+
+function editSay(text, bad = false) {
+  edit.msg.textContent = text || '';
+  edit.msg.classList.toggle('hidden', !text);
+  edit.msg.classList.toggle('warn-text', !!bad);
+}
+
+function closeEdit() {
+  edit.form.classList.add('hidden');
+  edit.open.classList.remove('hidden');
+}
+
+/** 編集できるか（設定とロール）と、いまの題名・説明を読む。できなければ欄ごと隠す */
+async function loadOwn() {
+  try {
+    const r = await api(ownUrl());
+    edit.program = r.program;
+    edit.box.classList.toggle('hidden', !r.editable);
+  } catch (e) {
+    edit.box.classList.add('hidden');
+  }
+}
+
+function bindEdit() {
+  edit.open.addEventListener('click', () => {
+    edit.title.value = edit.program ? edit.program.title : '';
+    edit.desc.value = edit.program ? edit.program.description : '';
+    edit.form.classList.remove('hidden');
+    edit.open.classList.add('hidden');
+    editSay('');
+    edit.title.focus();
+  });
+  document.getElementById('p-edit-cancel').addEventListener('click', () => { closeEdit(); editSay(''); });
+  edit.form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const title = edit.title.value.trim();
+    if (!title) { editSay('題名を入れてください。', true); return; }
+    try {
+      const r = await api(ownUrl(), { method: 'PATCH', body: { title, description: edit.desc.value } });
+      edit.program = r.program;
+      setTitle(r.program.title);
+      closeEdit();
+      editSay('保存しました。');
+    } catch (err) {
+      // 途中で「できない」に変わった・大会が終了した: 欄を閉じて理由を出す
+      if (err.code === 'PRESENTER_EDIT_OFF' || err.status === 403) { closeEdit(); edit.open.classList.add('hidden'); }
+      editSay(err.message || errorMessage(err.code), true);
     }
   });
-  // 別端末が同じ部屋の配信を開始した（引き継がれた）
-  s.on('stream:taken-over', (p) => {
-    if (p.roomId !== roomId) return;
-    teardown('別の端末が配信を開始したため停止しました');
+}
+
+// 会場の状態（自分の演目のトラックでいま表示中の演目）。出番が分かるように上に出す（09 §2.10）
+function renderOnAir(onAir) {
+  const pillEl = document.getElementById('p-onair');
+  if (!onAir) { pillEl.textContent = '会場: 待機中'; pillEl.className = 'pill'; return; }
+  if (onAir.id === programId) { pillEl.textContent = '会場: あなたの演目を表示中'; pillEl.className = 'pill visible'; return; }
+  pillEl.textContent = `会場: 「${onAir.title}」を表示中`;
+  pillEl.className = 'pill';
+}
+
+async function joinTrack() {
+  const t = await ask(state.socket, 'track:join', { trackId: state.trackId });
+  if (!t.error) renderOnAir(t.onAir);
+}
+
+// ===== Socket（コメントのプレビュー・会場の状態）=====
+function bindSocket() {
+  const s = state.socket;
+  s.on('connect', async () => {
+    ask(s, 'program:join', { programId });
+    await ask(s, 'event:join', { eventId: state.eventId });
+    await joinTrack();
   });
-  // 会場のコメントを発表者プレビューにも流す（視聴者と同じ見え方の確認用）
-  s.on('comment:new', (c) => { if (c.roomId === roomId) danmaku.push(c.body); });
+  s.on('track:on-air', (x) => { if (x && x.trackId === state.trackId) renderOnAir(x.program || null); });
+  // 自分の演目がほかのトラックへ移されたら、そのトラックの状態を見る。題名がほかの画面で変わったら、上の題名も変える
+  s.on('program:update', (p) => {
+    if (!p || p.id !== programId) return;
+    if (typeof p.title === 'string') {
+      setTitle(p.title);
+      if (edit.program) Object.assign(edit.program, { title: p.title, description: typeof p.description === 'string' ? p.description : edit.program.description });
+    }
+    if (p.trackId && p.trackId !== state.trackId) { state.trackId = p.trackId; joinTrack(); }
+  });
+  // 会場のコメントを発表ページにも流す（視聴者と同じ見え方の確認用）
+  s.on('comment:new', (c) => { if (c && c.programId === programId) danmaku.push(c.body); });
+  // リアクション・モデレーターの操作による再表示も、視聴者と同じ強調表示で流す
+  s.on('comment:reflow', (p) => { if (p && p.programId === programId) pushReflow(danmaku, p); });
+  s.on('program:removed', (p) => { if (p && p.programId === programId) document.getElementById('p-title').textContent = 'この演目は削除されました'; });
+}
+
+// 互換モードの切替は、演目の中継サーバに互換モードの受け口があるときだけ出す（07 §10）
+function showCompat(available) {
+  const wrap = document.getElementById('p-fallback-wrap');
+  if (wrap) wrap.classList.toggle('hidden', !available);
+  if (!available && fallbackToggle) fallbackToggle.checked = false;
+}
+
+// 開いたときに 1 度トークンを取り、配信できるか（権限・中継サーバ）と互換モードの受け口を確かめる
+// （配信の開始ではもう一度取る）
+async function prepare() {
+  try {
+    const conn = await fetchPublishToken(programId);
+    showCompat(!!conn.fallbackUrl);
+  } catch (e) {
+    showCompat(false);
+    statBox.textContent = e.code === 'FORBIDDEN' ? 'この演目を配信する権限がありません。' : errorMessage(e.code);
+  }
 }
 
 // ===== 起動 =====
 async function main() {
   applyTheme();
-  if (!slug || !roomId) { document.getElementById('p-title').textContent = '部屋が指定されていません'; return; }
-  // 配信キーは発表者 URL のクエリ ?key=... から自動入力
-  keyInput.value = new URLSearchParams(location.search).get('key') || '';
-  startBtn.addEventListener('click', start);
+  initPwa({ live: true }); // 配信中に勝手に読み直さない（案内だけ）
+  if (!programId) { document.getElementById('p-title').textContent = '演目が指定されていません'; return; }
+  // 開始の処理の間は押せない（続けて押すと 2 本の配信が走り、片方の画面の取り込みが残る）
+  startBtn.addEventListener('click', async () => {
+    if (state.starting || state.live) return;
+    state.starting = true;
+    startBtn.disabled = true;
+    // iOS: バックグラウンドの延命（無音の再生）は、このタップの中で始める（2026-11-30）。iOS は play() をタップの中でないと
+    // 断るので、配信が始まった後に始めると次のタップ待ちになり、すぐほかのアプリへ切り替える（ホーム画面のアプリなど）と止められる
+    startIosKeepAlive();
+    try { await start(); } finally {
+      state.starting = false;
+      startBtn.disabled = false;
+      if (!state.live) stopIosKeepAlive(); // 始められなかった・取りやめた
+    }
+  });
   stopBtn.addEventListener('click', stop);
+  // 互換モードは Chromium 系（WebCodecs + MediaStreamTrackProcessor）のみ。非対応なら無効化。
+  if (fallbackToggle && !fallbackSupported()) {
+    fallbackToggle.checked = false;
+    fallbackToggle.disabled = true;
+    const wrap = document.getElementById('p-fallback-wrap');
+    if (wrap) wrap.title = 'この端末は互換モードに対応していません（Chrome / Edge 必須）';
+  }
 
-  const site = await loadSiteSettings();
-  document.title = `${site.siteTitle} — 発表者`;
+  // iPhone・iPad のホーム画面のアプリ: Safari での配信を案内する（09 §4.6。2026-11-30 実機で、Safari なら裏でも続くと確かめた）
+  if (standaloneIos()) {
+    document.getElementById('p-ios-note').classList.remove('hidden');
+    document.getElementById('p-ios-copy').addEventListener('click', async (e) => {
+      const b = e.currentTarget;
+      try {
+        await navigator.clipboard.writeText(location.href);
+        b.textContent = 'コピーしました（Safari に貼り付けて開いてください）';
+      } catch (err) {
+        window.prompt('この URL を Safari に貼り付けて開いてください', location.href);
+      }
+    });
+  }
+
+  // 戻る: 「あなたの発表」（ホーム）。配信中は確かめる（この画面を離れると配信が止まる）
+  const back = document.getElementById('p-back');
+  back.setAttribute('href', `/t/${encodeURIComponent(ctx.tenant)}#h-mine-box`);
+  back.addEventListener('click', (e) => {
+    if (state.live && !confirm('配信中です。この画面を離れると配信が止まります。離れますか？')) e.preventDefault();
+  });
+
   try {
-    const { room } = await api(`/api/events/${slug}/rooms/${roomId}`);
-    document.getElementById('p-title').textContent = `${room.title}（発表者）`;
+    const detail = await loadEvent(ctx);
+    const program = detail.programs.find((p) => p.id === programId);
+    if (!program) throw new Error('not found');
+    setTitle(program.title);
+    document.title = `${program.title} — 発表 — ${detail.event.title}`;
+    state.eventId = detail.event.id;
+    state.trackId = program.trackId;
+    const t = detail.tracks.find((x) => x.id === program.trackId);
+    if (t) renderOnAir(t.onAirProgramId ? (detail.programs.find((x) => x.id === t.onAirProgramId) || { id: t.onAirProgramId, title: '…' }) : null);
   } catch (e) {
-    document.getElementById('p-title').textContent = '部屋が見つかりません';
+    document.getElementById('p-title').textContent = '演目が見つかりません';
     return;
   }
+  bindEdit();
+  loadOwn(); // 題名・説明の編集（できるときだけ出す）
+  keepScreenOn(); // 発表の間は画面を消さない
   state.socket = connectSocket();
   bindSocket();
+  prepare();
 }
 
 main();

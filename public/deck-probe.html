@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0f1419" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <title>Stream Deck 動作確認（WebHID）</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; padding: 20px; background: #0b0f14; color: #e8edf2;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif; line-height: 1.5; }
+    h1 { font-size: 20px; margin: 0 0 6px; }
+    p { margin: 6px 0; }
+    .muted { color: #8b98a8; font-size: 13px; }
+    .bad { color: #ff6b7e; }
+    .ok { color: #46d39a; }
+    #status { padding: 8px 10px; border-radius: 8px; background: #131a22; margin: 10px 0; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+    button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid #263241;
+      background: #1b2530; color: #e8edf2; cursor: pointer; }
+    button:hover { background: #22303d; }
+    button.primary { background: #1f6feb; border-color: #1f6feb; }
+    #log { margin-top: 14px; padding: 12px; background: #06090d; border: 1px solid #1b2530;
+      border-radius: 8px; font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+      font-size: 12.5px; white-space: pre-wrap; word-break: break-all; max-height: 60vh; overflow: auto; }
+    #log .hdr { color: #7fd1ff; font-weight: 700; margin-top: 8px; }
+    #log .rep { color: #d7e3ee; }
+    #log .hint { color: #46d39a; }
+    #log .dim { color: #8b98a8; }
+    #log .bad { color: #ff6b7e; }
+    code { background: #131a22; padding: 1px 5px; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <h1>Stream Deck 動作確認（WebHID）</h1>
+  <p class="muted">USB の HID 機器の素性（vendorId / productId / レポート構成）と、生の入力レポートをその場で表示します。
+    サーバには一切アクセスせず、何も保存しません。Chrome / Edge で開いてください。</p>
+
+  <div id="status">…</div>
+
+  <div class="row">
+    <button id="connect-elgato" class="primary">接続（Elgato を探す）</button>
+    <button id="connect-any">全デバイスから選ぶ</button>
+    <button id="list">許可済みを再表示</button>
+    <button id="clear">ログを消す</button>
+  </div>
+
+  <p class="muted">「接続」を押す → 一覧からデッキを選ぶ → <strong>キーを1つ押す / ダイヤルを1つ回す・押す</strong> を、それぞれ試す。
+    変わったバイトは <code>[ ]</code> で囲って表示します。そのログを数行、そのまま貼ってください。</p>
+
+  <div id="log"></div>
+
+  <script src="/deck-probe.js"></script>
+</body>
+</html>

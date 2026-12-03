@@ -1,34 +1,78 @@
-# LT Comment Scroll — Docker Compose 定義
-# 起動: docker compose up -d --build   /  停止: docker compose down
-# リバースプロキシ（SSL 終端等）は別途・前段に用意する前提（このスタックには含めない）。
-# 設定は同ディレクトリの .env から差し込まれます（任意・無くても既定値で動作）。
+# LT Comment Scroll v2 — Docker Compose（PostgreSQL 18 ＋ マイグレーション ＋ アプリ）
+#   本番（lt）は /opt 直置き・systemd（deploy/・doc/v2/10_migration_cutover.md）。これは手元の確認・別の環境向け。
+#   設定は同じディレクトリの .env（.env.example をコピーして埋める）。パスワードとマスターキーは必須。
+#
+#   起動:   docker compose up -d --build        （初回は db がロールと DB を作り、migrate が表を作ってから app が起動）
+#   CLI:    docker compose exec app node src/cli.js <コマンド>     （例: tenant create --slug demo --name Demo）
+#   更新:   docker compose run --rm migrate   のあと   docker compose up -d --build app
+#   停止:   docker compose down               （DB は名前付きボリューム ltcs-db に残る）
+#
+#   パスキーは HTTPS（か http://localhost）でしか使えない。公開するときは前段のリバースプロキシで TLS を終端し、
+#   PUBLIC_ORIGIN をその URL にする。バックアップは db のコンテナで pg_dump する（doc/v2/05_database.md §9 の考え方）。
 services:
+  db:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD を .env に書いてください}
+      # 初回の起動で deploy/docker/initdb/10-ltcs-roles.sh が使う（3 つのロール。doc/v2/05_database.md §5.1）
+      LTCS_OWNER_PASSWORD: ${LTCS_OWNER_PASSWORD:?LTCS_OWNER_PASSWORD を .env に書いてください}
+      LTCS_APP_PASSWORD: ${LTCS_APP_PASSWORD:?LTCS_APP_PASSWORD を .env に書いてください}
+      LTCS_SYSTEM_PASSWORD: ${LTCS_SYSTEM_PASSWORD:?LTCS_SYSTEM_PASSWORD を .env に書いてください}
+      TZ: ${TZ:-Asia/Tokyo}
+    volumes:
+      # postgres 18 のイメージは /var/lib/postgresql の下（18/docker）にデータを置く
+      - ltcs-db:/var/lib/postgresql
+      - ./deploy/docker/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # TCP で確かめる（初回の初期化の間の一時的なサーバは TCP で待ち受けないので、初期化が終わるまで healthy にならない）
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d ltcs"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # 表の作成・更新（表の所有者 ltcs_owner の接続はこのコンテナにだけ渡す。app には渡さない）
+  migrate:
+    build: .
+    image: lt-comment-scroll:v2
+    command: ["node", "src/cli.js", "migrate"]
+    environment:
+      DATABASE_OWNER_URL: postgres://ltcs_owner:${LTCS_OWNER_PASSWORD}@db:5432/ltcs
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
   app:
     build: .
-    image: lt-comment-scroll
-    container_name: lt-comment-scroll
+    image: lt-comment-scroll:v2
     restart: unless-stopped
-    # ホスト側の公開ポートは PORT（既定 3000）。前段のリバースプロキシからここへ転送する。
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    # ホスト側の公開ポートは PORT（既定 3000）。前段のリバースプロキシからここへ転送する
     ports:
       - "${PORT:-3000}:3000"
     environment:
       PORT: 3000
-      # 本番では必ず ADMIN_PASSCODE を .env で変更すること（既定 changeme は警告ログを出します）
-      ADMIN_PASSCODE: ${ADMIN_PASSCODE:-changeme}
-      DB_PATH: /app/data/lt_comment.db
-      NG_WORD_MODE: ${NG_WORD_MODE:-mask}
-      HISTORY_LIMIT: ${HISTORY_LIMIT:-200}
-      RATE_PER_SEC: ${RATE_PER_SEC:-1}
-      RATE_BURST: ${RATE_BURST:-5}
-    # SQLite データを永続化（コンテナを作り直しても保持）
-    volumes:
-      - ltcs-data:/app/data
+      DATABASE_URL: postgres://ltcs_app:${LTCS_APP_PASSWORD}@db:5432/ltcs
+      DATABASE_SYSTEM_URL: postgres://ltcs_system:${LTCS_SYSTEM_PASSWORD}@db:5432/ltcs
+      LTCS_MASTER_KEY: ${LTCS_MASTER_KEY:?LTCS_MASTER_KEY（openssl rand -base64 32）を .env に書いてください}
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:3000}
+      WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-}
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+      MEDIA_PUBLISH_AUDIO: ${MEDIA_PUBLISH_AUDIO:-false}
+      OVERLAY_CORS_ORIGINS: ${OVERLAY_CORS_ORIGINS:-*}
+      # 発表者モニター（IoT 液晶。任意）。空なら何もしない。時計の表示は TZ に従う
+      IOT_SCREEN_TOKEN: ${IOT_SCREEN_TOKEN:-}
+      IOT_SCREEN_URL: ${IOT_SCREEN_URL:-}
+      TZ: ${TZ:-Asia/Tokyo}
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/settings').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
 
 volumes:
-  ltcs-data:
+  ltcs-db:

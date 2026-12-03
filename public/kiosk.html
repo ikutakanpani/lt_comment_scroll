@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0f1419" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <title>LT Kiosk</title>
+  <link rel="stylesheet" href="/css/style.css" />
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    #k-frame { position: fixed; inset: 0; width: 100vw; height: 100vh; border: 0; }
+    #k-msg {
+      position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+      color: #fff; font-size: 5vmin; text-align: center; padding: 5vmin; background: #000;
+      line-height: 1.6; white-space: pre-line;
+    }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <iframe id="k-frame" class="hidden" allow="autoplay; fullscreen"></iframe>
+  <div id="k-msg">起動中…</div>
+  <script type="module" src="/js/kiosk.js"></script>
+</body>
+</html>

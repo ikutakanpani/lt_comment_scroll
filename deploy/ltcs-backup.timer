@@ -1,0 +1,13 @@
+# LT Comment Scroll v2 — バックアップのタイマー（毎時 5 分。毎日 3 時の回と大会の開催中の回だけ取る）
+# 仕様: doc/v2/05_database.md §9.2・§12。導入は ltcs-backup.service の先頭を参照
+[Unit]
+Description=Hourly LT Comment Scroll backup check
+
+[Timer]
+OnCalendar=*-*-* *:05:00
+# 止まっていた間の回は、起動後に 1 回だけ取り戻す
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

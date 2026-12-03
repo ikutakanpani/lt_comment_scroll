@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0f1419" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <title>LT Comment Scroll</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body data-shell>
+  <main class="app page">
+    <header class="topbar">
+      <strong id="h-name">…</strong>
+    </header>
+    <div id="h-passkey" class="notice-bar hidden"></div>
+    <section class="sect"><h2>開催中</h2><div id="h-current" class="rooms"></div></section>
+    <section id="h-mine-box" class="sect hidden">
+      <h2>あなたの発表</h2>
+      <p class="muted">画面共有は PC がおすすめです（iPhone・iPad は Safari から配信できます）。</p>
+      <div id="h-mine" class="rooms"></div>
+    </section>
+    <section class="sect"><h2>これからの大会</h2><div id="h-upcoming" class="rooms"></div></section>
+    <section class="sect"><h2>過去の大会</h2><div id="h-past" class="rooms"></div></section>
+  </main>
+  <script type="module" src="/js/shell.js"></script>
+  <script type="module" src="/js/home.js"></script>
+</body>
+</html>

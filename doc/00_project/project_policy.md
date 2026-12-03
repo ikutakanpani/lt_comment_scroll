@@ -1,5 +1,7 @@
 # LT Comment Scroll プロジェクト方針
 
+> **v2 との関係**: この文書は v1（タグ `v1-final`）の記録として残します。v2 では [README.md](../v2/README.md)（v2 の目的・決定事項・進め方）に置き換わりました。仕様書群の入口は [doc/v2/](../v2/README.md)。
+
 - owner:
 - author:
 - status: draft

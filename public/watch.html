@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0f1419" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <title>視聴 — LT Comment Scroll</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body data-shell data-shell-task>
+  <main class="app watch">
+    <header class="topbar">
+      <a id="w-back" class="btn ghost small" href="#">← 大会</a>
+      <strong id="w-title">…</strong>
+      <button id="w-video-toggle" class="btn ghost small hidden" type="button">映像を隠す</button>
+      <!-- 演目ページ: オンエアへの自動切替の ON/OFF（v1 の 🔄/⏸。09 §2.9） -->
+      <button id="w-auto" class="btn ghost small hidden" type="button" aria-pressed="true">🔄 自動切替</button>
+    </header>
+    <!-- 演目の説明（長ければ 3 行で畳み、押すと開く。09 §2.8・§2.9） -->
+    <p id="w-desc" class="w-desc hidden" title="押すと全部を出します"></p>
+    <div id="w-switched" class="notice-bar hidden"></div>
+    <p id="w-novideo" class="notice-bar hidden" role="status"></p>
+    <div id="w-stage" class="live-stage hidden">
+      <div id="w-wait" class="live-wait">配信開始をお待ちください</div>
+      <!-- 流れるコメント（会場モニターと同じ流し方。重なりは避けない。09 §2.8） -->
+      <div id="w-dm" class="dm-layer"></div>
+      <button id="w-dm-toggle" class="dm-toggle" type="button" aria-pressed="true" aria-label="流れるコメントを隠す" title="流れるコメント">💬</button>
+    </div>
+    <p id="w-closed" class="notice hidden">この演目のコメントの受付は終了しました（閲覧だけ）。</p>
+    <div id="w-feed" class="feed" aria-live="polite"></div>
+    <button id="w-jump" class="jump-latest hidden" type="button">新しいコメント ↓</button>
+    <div class="composer">
+      <textarea id="w-input" rows="1" maxlength="500" aria-label="コメント" placeholder="コメントを書く"></textarea>
+      <!-- 拍手（👏 と 4〜8 個の 8 をすぐ投稿する。v1 と同じ。09 §2.9） -->
+      <button id="w-clap" class="btn clap" type="button" title="拍手（👏888…）" aria-label="拍手（👏888…）を送る">👏</button>
+      <button id="w-send" class="btn" type="button">送信</button>
+    </div>
+    <p id="w-msg" class="alert bad hidden" role="alert"></p>
+  </main>
+  <script src="/socket.io/socket.io.js"></script>
+  <script type="module" src="/js/shell.js"></script>
+  <script type="module" src="/js/watch.js"></script>
+</body>
+</html>

@@ -1,0 +1,206 @@
+/* ===== 運営の画面（モデレーション・会場コントロール）の並べ方と見た目（09 §3.2・§3.3）=====
+   style.css の後に読み込む。.admin-wrap.wide・.two-col・.side-panel（PC は右の欄がスクロールしても残る）は style.css。
+   - PC（1100px 以上）: 左に主な一覧（.ops-main）、右に操作の欄（.ops-side。カードを縦に並べる）
+   - 狭い画面: 1 列。右の欄の箱を外し（display: contents）、.ops-before のカードは一覧の前、残りは一覧の後に並べる
+     （今までの縦の並びのまま。DOM の順は PC の読む順＝左の一覧 → 右の欄）
+   - 目立つボタン（塗り）はカードに 1 つまで。ほかは枠だけ・文字だけ（.btn.ghost・「…」） */
+
+.ops-cols { margin-top: 14px; }
+.ops-cols > .card,
+.ops-side > .card { margin-bottom: 0; }
+.ops-side { display: flex; flex-direction: column; gap: 12px; }
+.ops-side > .card { padding: 12px 16px 14px; }
+
+@media (max-width: 1099.98px) {
+  .ops-side { display: contents; }
+  .ops-side > * { order: 3; }
+  .ops-side > .ops-before { order: 1; }
+  .ops-cols > .ops-main { order: 2; }
+  .ops-wide { display: none !important; }
+}
+@media (min-width: 1100px) {
+  .ops-narrow { display: none !important; }
+}
+
+/* カードの見出しの行（見出し・補足・右端の操作） */
+.ops-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 10px; }
+.card .ops-card-head h3 { margin: 0; }
+.ops-push { margin-left: auto; }
+/* 説明は短い補足にする（長い段落を並べない） */
+.ops-hint { margin: 0 0 10px; line-height: 1.55; }
+.ops-hint strong { color: var(--text); font-weight: 700; }
+
+/* 入力欄（見出しを上に）と、見出しを左に並べる小さな表（右の欄で縦に短く） */
+.ops-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-dim); }
+.ops-field > select,
+.ops-field > input { font-size: 14px; padding: 8px 10px; }
+.ops-form { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 10px; align-items: center; max-width: 460px; }
+.ops-form > label { font-size: 12px; color: var(--text-dim); white-space: nowrap; }
+.ops-form > select,
+.ops-form > input { font-size: 14px; padding: 7px 10px; }
+
+/* 狭い画面で畳む欄（モデレーションの絞り込み・並び）。開け閉めのボタンの横に、いまの条件を出す */
+.ops-fold-btn {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 12px;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm);
+  color: var(--text); font: inherit; font-size: 14px; font-weight: 700; text-align: left;
+}
+/* 開け閉めの印は線で描く（▾ の字は字体によって出ない） */
+.ops-fold-btn::after {
+  content: ""; flex: none; margin: 0 4px 3px auto; width: 7px; height: 7px;
+  border-right: 2px solid var(--text-dim); border-bottom: 2px solid var(--text-dim); transform: rotate(45deg);
+}
+.ops-fold-btn[aria-expanded="true"]::after { margin-bottom: -3px; transform: rotate(-135deg); }
+.ops-fold-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ops-fold-btn > span { flex: none; }
+.ops-fold-btn > .ops-fold-sum {
+  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 13px; font-weight: 400; color: var(--text-dim);
+}
+/* 絞り込んでいる（畳んでいても分かるように枠と文字を強調） */
+.ops-fold-btn.active { border-color: var(--accent); }
+.ops-fold-btn.active > .ops-fold-sum { color: var(--link); font-weight: 700; }
+@media (max-width: 1099.98px) {
+  .ops-foldable:not(.open) > .ops-fold { display: none; }
+  .ops-foldable > .ops-fold { margin-top: 12px; }
+}
+
+/* 主な操作を一覧の行ごとに並べるとき（会場コントロールの「表示」）: 塗らずに枠と文字の色で示す */
+.btn.ghost.ops-accent { color: var(--link); border-color: var(--link); }
+.btn.ghost.ops-accent:hover { background: rgba(91, 140, 255, 0.12); }
+
+/* ===== モデレーション（moderation.html）===== */
+/* 知らせ: 短い文言は 1 行で（left: 50% の幅で折り返さない）。狭い画面では、下のタブ（共通の枠）の上に出す */
+.mod-msg { width: max-content; }
+@media (max-width: 899.98px) {
+  body.sh-on:not([data-shell-task]) .mod-msg { bottom: calc(72px + env(safe-area-inset-bottom)); }
+}
+
+/* 絞り込み・並び: 演目の選択は畳まない（狭い画面でも、どの演目のコメントかが見える） */
+#mod-filter-box .mod-note { margin-top: 6px; }
+@media (min-width: 1100px) {
+  /* PC は一覧が別の列なので、案内の行を確保しなくてよい（空なら詰める） */
+  #mod-filter-box .mod-note:empty { min-height: 0; margin: 0; }
+  #mod-filters { margin-top: 12px; }
+}
+
+/* 投影: 状態の枠と「一覧で投影」 */
+.ops-side .mod-proj { margin-top: 0; }
+.ops-lp { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin-top: 12px; }
+.ops-lp > .ops-field { flex: 1 1 220px; }
+.ops-lp > select { width: auto; flex: none; font-size: 14px; padding: 7px 10px; }
+.ops-lp > .btn { flex: 1 0 auto; padding-top: 8px; padding-bottom: 8px; }
+@media (min-width: 1100px) {
+  /* 右の欄は狭いので、状態は 2 行（札と「投影を解除」／抜粋）。高さは 2 行ぶん確保して下の欄を動かさない */
+  .ops-side .mod-proj { flex-wrap: wrap; align-content: center; row-gap: 4px; min-height: 66px; }
+  .ops-side .mod-proj > .btn { margin-left: auto; }
+  .ops-side .mod-proj > .mod-proj-text { order: 2; flex: 1 0 100%; }
+}
+
+/* NG 語 */
+.ops-tags { margin-top: 12px; }
+
+/* コメントの一覧: 1 行 1 件（行を箱にせず、区切りの線で並べる）。一覧の幅があれば、操作を行の右上に 1 行で
+   （狭いと 見出し → 本文 → 操作 の縦。画面の幅ではなく一覧の幅で決める: PC でも右の欄と並ぶと狭くなるため） */
+.mod-list-card { --pad: 18px; padding: 14px var(--pad) 0; overflow: hidden; container-type: inline-size; }
+.mod-list-card > .ops-card-head { margin-bottom: 6px; }
+.mod-list-card .mod-list { margin: 0 calc(-1 * var(--pad)); border-top: 1px solid var(--border); }
+.mod-list-card .mod-list > p { margin: 0; padding: 16px var(--pad) 18px; }
+.mod-list-card .mod-row {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px 12px; align-items: start;
+  margin: 0; padding: 10px var(--pad) 12px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0;
+}
+.mod-list-card .mod-row:last-child { border-bottom: 0; }
+.mod-list-card .mod-row.pinned { background: rgba(91, 140, 255, 0.08); box-shadow: inset 4px 0 0 var(--accent); }
+.mod-list-card .mod-head { margin: 0; }
+.mod-list-card .mod-reacts { margin-left: 0; }
+.mod-list-card .mod-body { margin: 0; }
+.mod-list-card .mod-actions { align-items: center; gap: 6px; }
+.mod-list-card .mod-actions .btn.small { padding: 5px 10px; }
+@media (max-width: 600px) {
+  .mod-list-card { --pad: 14px; }
+}
+@container (min-width: 540px) {
+  .mod-list-card .mod-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .mod-list-card .mod-head { grid-column: 1; grid-row: 1; min-height: 30px; }
+  .mod-list-card .mod-actions { grid-column: 2; grid-row: 1; flex-wrap: nowrap; justify-content: flex-end; }
+  .mod-list-card .mod-body { grid-column: 1 / -1; grid-row: 2; }
+}
+
+/* ===== 会場コントロール（control.html）===== */
+.ctl-tracks { gap: 8px; margin-top: 10px; }
+
+/* いま表示中 */
+.ctl-active { font-weight: 700; font-size: 17px; line-height: 1.45; overflow-wrap: anywhere; }
+.ctl-now .pill { margin-top: 6px; }
+.ctl-buttons { display: grid; grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); gap: 8px; margin-top: 12px; }
+.ctl-buttons .btn { white-space: normal; line-height: 1.3; padding-left: 8px; padding-right: 8px; }
+
+/* 配信デバイス（NanoKVM）: 状態・名前・プレビュー */
+.ctl-dev { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 10px; align-items: center; padding: 8px 0; }
+.ctl-dev:first-child { padding-top: 0; }
+.ctl-dev:last-child { padding-bottom: 0; }
+.ctl-dev + .ctl-dev { border-top: 1px solid var(--border); }
+.ctl-dev-name { line-height: 1.35; overflow-wrap: anywhere; font-size: 14px; }
+.ctl-dev-name > .muted { display: block; font-size: 12px; }
+
+/* 外部 PIP: いまの画像・送出元・配置の編集 */
+.ctl-pip-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; }
+.ctl-pip-side { flex: 1 1 150px; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.ctl-pip-side > .ops-field { align-self: stretch; }
+
+/* ステージ URL（押すとコピー） */
+.ctl-url + .ctl-url { margin-top: 10px; }
+.ctl-url-label { display: block; font-size: 12px; color: var(--text-dim); margin-bottom: 2px; }
+.ctl-url > button.linkish { display: block; text-align: left; font-size: 13px; line-height: 1.5; word-break: break-all; }
+
+/* 演目の表（左）: カードの端まで使う */
+.ctl-programs { padding: 14px 0 0; overflow: hidden; }
+.ctl-programs > .ops-card-head,
+.ctl-programs > .ops-hint { padding: 0 16px; }
+.ctl-table { font-size: 13px; }
+.ctl-table th, .ctl-table td { padding: 9px 6px; }
+.ctl-table th { font-size: 12px; border-top: 1px solid var(--border); }
+.ctl-table th:first-child, .ctl-table td:first-child { padding-left: 12px; }
+.ctl-table th:last-child, .ctl-table td:last-child { padding-right: 12px; }
+.ctl-table tbody tr:last-child > td { border-bottom: 0; }
+.ctl-table tr.ctl-onair > td { background: rgba(91, 140, 255, 0.08); }
+.ctl-title { font-weight: 700; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+.ctl-onair .ctl-title { color: var(--link); }
+.ctl-main .muted { overflow-wrap: anywhere; }
+.ctl-desc { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.ctl-main .memo-input { min-width: 140px; }
+/* 状態: 受付の札と配信中（LIVE）を縦に */
+.ctl-state { white-space: nowrap; }
+.ctl-state > * { display: table; }
+.ctl-state > * + * { margin-top: 6px; }
+.ctl-state .live-badge { font-size: 12px; padding: 2px 8px; }
+/* ソースと PIP */
+.ctl-src { min-width: 9.5em; }
+.ctl-src select { width: 100%; padding: 6px 8px; font-size: 13px; }
+.ctl-pip { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; color: var(--text-dim); }
+/* 表示・プレビュー・発表ページ（発表ページは新しいタブで開く小さなリンク。ボタンを 3 つ縦に積んで行を高くしない） */
+.ctl-act-box { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+.ctl-act-box > .ctl-present { font-size: 12px; line-height: 1.3; text-align: center; white-space: nowrap; }
+
+/* 表の幅が狭いとき（スマホ・PC で右の欄と並んで狭い）: 行を 2 段に組み替える（横に送らなくても全部見える）。
+   順 | 演目・メモ | 状態
+   順 | ソース・PIP | 表示・プレビュー */
+.ctl-table-wrap { container-type: inline-size; }
+@container (max-width: 560px) {
+  /* 見出しの行は読み上げ用に残し、見た目からは外す */
+  .ctl-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .ctl-table thead th { overflow: hidden; }
+  .ctl-table, .ctl-table tbody { display: block; }
+  .ctl-table tbody tr { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+  .ctl-table tbody tr:last-child { border-bottom: 0; }
+  .ctl-table tr > td:nth-child(n) { display: block; padding: 0; border: 0; background: none; }
+  .ctl-table tr.ctl-onair { background: rgba(91, 140, 255, 0.08); }
+  .ctl-table td.order-cell { grid-column: 1; grid-row: 1 / span 2; width: auto; }
+  .ctl-table td.ctl-main { grid-column: 2; grid-row: 1; }
+  .ctl-table td.ctl-state { grid-column: 3; grid-row: 1; }
+  .ctl-table td.ctl-src { grid-column: 2; grid-row: 2; margin-top: 8px; min-width: 0; }
+  .ctl-table td.ctl-act { grid-column: 3; grid-row: 2; margin-top: 8px; }
+  .ctl-table td[colspan] { grid-column: 1 / -1; grid-row: auto; }
+  .ctl-main .memo-input { min-width: 0; }
+}

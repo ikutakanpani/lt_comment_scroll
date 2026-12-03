@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0f1419" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <title>サーバ管理 — LT Comment Scroll</title>
+  <link rel="stylesheet" href="/css/style.css" />
+  <link rel="stylesheet" href="/css/admin.css" />
+</head>
+<body data-shell>
+  <main class="admin-wrap">
+    <div class="head">
+      <h1>サーバ管理</h1>
+    </div>
+    <nav id="s-tabs" class="row tabs"></nav>
+    <p id="s-msg" class="alert hidden" role="alert"></p>
+    <div id="s-secret"></div>
+
+    <!-- 区分（js/sys.js の SECTIONS と同じ並び）。区分を足すときは <section id="tab-…" class="hidden"> を足す -->
+    <section id="tab-tenants">
+      <details id="s-t-new" class="create-box">
+        <summary class="btn ghost">＋ テナントを作る</summary>
+        <div class="create-body">
+          <div class="form-grid two">
+            <label class="field"><span>slug（URL。英小文字・数字・ハイフン 3〜32 文字）</span><input id="s-t-slug" type="text" maxlength="32" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" /></label>
+            <label class="field"><span>名前</span><input id="s-t-name" type="text" maxlength="64" /></label>
+          </div>
+          <div class="row"><button id="s-t-create" class="btn" type="button">作成</button></div>
+        </div>
+      </details>
+      <div id="s-tenants"></div>
+    </section>
+
+    <section id="tab-servers" class="hidden">
+      <details id="s-m-new" class="create-box">
+        <summary class="btn ghost">＋ 中継サーバを登録する</summary>
+        <div class="create-body">
+          <div class="form-grid two">
+            <label class="field"><span>名前</span><input id="s-m-name" type="text" maxlength="40" placeholder="VM1（vps-01）" /></label>
+            <label class="field"><span>接続 URL</span><input id="s-m-ws" type="url" placeholder="wss://webrtc.example.com" autocapitalize="none" autocorrect="off" spellcheck="false" /></label>
+            <label class="field"><span>API URL（空なら接続 URL から）</span><input id="s-m-api" type="url" placeholder="https://…" autocapitalize="none" autocorrect="off" spellcheck="false" /></label>
+            <label class="field"><span>API Key</span><input id="s-m-key" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" /></label>
+            <label class="field"><span>API Secret（保存後は表示しません）</span><input id="s-m-secret" type="password" autocomplete="new-password" /></label>
+            <label class="field"><span>互換モードの受け口（任意）</span><input id="s-m-fb" type="url" placeholder="wss://…/fb/ingest" autocapitalize="none" autocorrect="off" spellcheck="false" /></label>
+            <label class="field"><span>同時配信の目安（任意）</span><input id="s-m-max" type="number" min="1" max="1000" /></label>
+            <label class="field"><span>メモ（任意）</span><input id="s-m-note" type="text" maxlength="200" /></label>
+          </div>
+          <div class="row"><button id="s-m-create" class="btn" type="button">登録</button></div>
+        </div>
+      </details>
+      <div id="s-servers"></div>
+    </section>
+
+    <section id="tab-users" class="hidden">
+      <div class="row">
+        <input id="s-u-q" class="grow" type="search" placeholder="ニックネーム・メールアドレス" aria-label="アカウントを探す" />
+        <button id="s-u-search" class="btn small" type="button">探す</button>
+      </div>
+      <p class="muted">メールアドレスは本人の申告です。「確認済み」は、Google・GitHub で確かめられたものです。</p>
+      <div id="s-users"></div>
+    </section>
+
+    <!-- サーバの設定: 見出しで分けて、変えたら下の帯（保存・元に戻す）。帯は JS が #s-settings-form の最後に足す -->
+    <section id="tab-settings" class="hidden">
+      <div id="s-settings-form" class="settings-form">
+        <section class="fgroup">
+          <h3 class="fgroup-title">基本</h3>
+          <div class="form-grid two">
+            <label class="field"><span>サイト名（空なら「LT Comment Scroll」）</span><input id="s-site" type="text" maxlength="60" /></label>
+          </div>
+        </section>
+        <section class="fgroup">
+          <h3 class="fgroup-title">コメント</h3>
+          <label class="field"><span>投稿の注意書きの既定（テナント・大会で上書きできる）</span><textarea id="s-notice" rows="4" maxlength="2000"></textarea></label>
+        </section>
+        <section class="fgroup">
+          <h3 class="fgroup-title">利用規約・プライバシーポリシー</h3>
+          <p class="muted">ひな形の【】の部分は、書き換えてから保存してください。</p>
+          <div class="form-grid two">
+            <div>
+              <label class="field"><span>利用規約（/terms に出す。登録・ゲスト参加の画面からリンク）</span><textarea id="s-terms" rows="10" maxlength="20000"></textarea></label>
+              <div class="row tmpl"><button id="s-terms-template" class="btn ghost small" type="button" disabled>利用規約のひな形を読み込む</button></div>
+            </div>
+            <div>
+              <label class="field"><span>プライバシーポリシー（/privacy に出す）</span><textarea id="s-privacy" rows="10" maxlength="20000"></textarea></label>
+              <div class="row tmpl"><button id="s-privacy-template" class="btn ghost small" type="button" disabled>プライバシーポリシーのひな形を読み込む</button></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- 外部 SSO（Google・GitHub の鍵の設定。js/sys-sso.js。03 §9.1） -->
+    <section id="tab-sso" class="hidden">
+      <div id="s-sso"><p class="muted">読み込み中…</p></div>
+    </section>
+  </main>
+  <script type="module" src="/js/shell.js"></script>
+  <script type="module" src="/js/sys.js"></script>
+</body>
+</html>

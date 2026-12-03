@@ -1,0 +1,63 @@
+#!/bin/bash
+# ltcs CLI のラッパー（/usr/local/bin/ltcs に置く。root 0755）。仕様: doc/v2/03_accounts_auth.md §14
+#   sudo ltcs <コマンド> で使う。/etc/ltcs.env を読み、ltcs ユーザで node src/cli.js を動かす。
+#   migrate だけは表の所有者の接続（/etc/ltcs-owner.env。root だけが読める）を使い、root のまま動かす
+#   （所有者の接続文字列を ltcs ユーザのプロセスに渡さない。Web のプロセスと同じユーザから読めないように）。
+#   監査ログの実行者は SUDO_USER（sudo した人）。
+set -euo pipefail
+
+APP_DIR="${LTCS_APP_DIR:-/opt/lt_comment_scroll}"
+NODE="${LTCS_NODE:-/usr/bin/node}"
+
+if [[ ${EUID} -ne 0 ]]; then
+  echo "sudo ltcs $* で実行してください" >&2
+  exit 2
+fi
+if [[ ! -r /etc/ltcs.env ]]; then
+  echo "/etc/ltcs.env がありません" >&2
+  exit 1
+fi
+
+set -a
+# shellcheck disable=SC1091
+source /etc/ltcs.env
+set +a
+export SUDO_USER="${SUDO_USER:-root}"
+
+if [[ "${1:-}" == "migrate" ]]; then
+  if [[ ! -r /etc/ltcs-owner.env ]]; then
+    echo "/etc/ltcs-owner.env（DATABASE_OWNER_URL）がありません" >&2
+    exit 1
+  fi
+  set -a
+  # shellcheck disable=SC1091
+  source /etc/ltcs-owner.env
+  set +a
+  cd "${APP_DIR}"
+  exec "${NODE}" src/cli.js "$@"
+fi
+
+# バックアップ: OS の postgres ユーザ（ピア認証）で deploy/ltcs-backup.sh を動かす（アプリの ltcs ユーザには pg_dump の権限を
+# 持たせない。05 §9.2）。/etc/ltcs.env の秘密は渡さない（env -i）。設定は /etc/ltcs-backup.env（無くてもよい）。
+#   sudo ltcs backup                  最新のもの（ltcs-latest.dump）を今すぐ取り直す
+#   sudo ltcs backup --label <名前>   手動の分（ltcs-manual-<名前>-<日時>.dump。デプロイ・マイグレーションの前に）
+if [[ "${1:-}" == "backup" ]]; then
+  shift
+  if [[ -r /etc/ltcs-backup.env ]]; then
+    set -a
+    # shellcheck disable=SC1091
+    source /etc/ltcs-backup.env
+    set +a
+  fi
+  if [[ $# -eq 0 ]]; then set -- --force; fi
+  exec runuser -u postgres -- env -i PATH=/usr/local/bin:/usr/bin:/bin LANG="${LANG:-C.UTF-8}" \
+    LTCS_BACKUP_DIR="${LTCS_BACKUP_DIR:-/var/backups/ltcs}" LTCS_BACKUP_KEEP="${LTCS_BACKUP_KEEP:-1}" \
+    LTCS_BACKUP_DB="${LTCS_BACKUP_DB:-ltcs}" LTCS_BACKUP_GROUP="${LTCS_BACKUP_GROUP:-ltcs-backup}" \
+    LTCS_BACKUP_DAILY_HOUR="${LTCS_BACKUP_DAILY_HOUR:-3}" LTCS_BACKUP_ACTOR="${SUDO_USER}" \
+    "${APP_DIR}/deploy/ltcs-backup.sh" "$@"
+fi
+
+# 所有者の接続文字列は渡さない
+unset DATABASE_OWNER_URL
+cd "${APP_DIR}"
+exec runuser -u ltcs -- "${NODE}" src/cli.js "$@"

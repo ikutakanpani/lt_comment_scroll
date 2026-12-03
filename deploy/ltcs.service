@@ -1,0 +1,42 @@
+# LT Comment Scroll v2 — systemd ユニット（/opt 直置き・非 Docker 運用向け）
+#
+# 配置:  /opt/lt_comment_scroll にリポジトリを展開し `npm ci --omit=dev` 済みとする
+#        （livekit-client は devDependency だが public/vendor に同梱済のため本番では不要）。
+#        PostgreSQL（同じホスト）と、DB のロール・マイグレーション（sudo ltcs migrate）が先に要る。
+#        発表者モニター（IoT 液晶）を使う場合は、optionalDependencies の @napi-rs/canvas と、
+#        assets/（フォント）も要る（npm ci が入れる。入っていなくても、ほかの機能は動く）。
+# 設定:  環境変数は /etc/ltcs.env（deploy/ltcs.env.example を参照）に置く。
+# 導入:  sudo cp deploy/ltcs.service /etc/systemd/system/ltcs.service
+#        sudo systemctl daemon-reload && sudo systemctl enable --now ltcs
+[Unit]
+Description=LT Comment Scroll
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ltcs
+Group=ltcs
+WorkingDirectory=/opt/lt_comment_scroll
+EnvironmentFile=/etc/ltcs.env
+ExecStart=/usr/bin/node src/server.js
+# 終了の合図（SIGTERM）で受け付けをやめ、接続を閉じてから終わる（10 秒で打ち切り）
+TimeoutStopSec=15
+Restart=on-failure
+RestartSec=3
+
+# ---- ハードニング ----
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+# v2 はディスクに書かない（DB は PostgreSQL、PIP の画像はメモリ、ログは journald）
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

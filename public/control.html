@@ -3,58 +3,101 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0f1419" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
   <title>LT Comment Scroll — 会場コントロール</title>
   <link rel="stylesheet" href="/css/style.css" />
+  <link rel="stylesheet" href="/css/ops.css" />
 </head>
-<body>
-  <div class="admin-wrap">
-    <div class="row" style="justify-content:space-between;align-items:center;">
-      <h1 id="c-title" style="margin:0;">会場コントロール</h1>
-      <span id="theme-slot"></span>
+<body data-shell data-shell-window>
+  <!-- 会場コントロールは PC ではトラックごとの別のウィンドウで開く（枠＝左のメニュー・下のタブは出さない。テーマの切り替えは上。09 §3.1）。
+       PC（1100px 以上）は左に演目の表、右に「いま表示中」「配信デバイスの状況」「外部 PIP」「ステージ URL」（右はスクロールしても残る）。
+       狭い画面は 1 列で、いま表示中・配信デバイス → 演目の表 → PIP・ステージ URL の順。09 §3.2 -->
+  <main class="admin-wrap wide">
+    <div class="head">
+      <h1 id="c-title">会場コントロール</h1>
     </div>
-    <p class="muted">ここで演目を選ぶと、ステージ URL（会場モニター・オンライン視聴）を開いている全画面が<strong>リアルタイムに切り替わります</strong>。URL の変更・リロードは不要です。</p>
+    <nav id="c-tracks" class="row ctl-tracks hidden" aria-label="トラック"></nav>
+    <!-- 操作の結果の知らせ（画面の下に重ねて出す。押すと消える） -->
+    <p id="c-msg" class="alert hidden" role="status"></p>
 
-    <div id="c-auth" class="card hidden">
-      <div class="row">
-        <input id="c-key" class="grow" type="text" placeholder="コントロールキー（管理画面のコントロール URL に含まれます）" />
-        <button id="c-connect" class="btn">接続</button>
-      </div>
-    </div>
+    <div id="c-fatal" class="card hidden"><span id="c-fatal-msg"></span></div>
 
-    <div id="c-main" class="hidden">
-      <h2>いま表示中</h2>
-      <div class="card">
-        <div class="row" style="justify-content:space-between;align-items:center;">
-          <div id="c-active" style="font-weight:700;font-size:18px;">—</div>
-          <button id="c-standby" class="btn ghost small">待機画面に戻す</button>
+    <div id="c-main" class="two-col ops-cols hidden">
+      <!-- 左: 演目の表 -->
+      <section class="card ops-main ctl-programs" aria-labelledby="c-programs-h">
+        <div class="ops-card-head">
+          <h3 id="c-programs-h">演目を選ぶ</h3>
+          <button id="c-refresh" class="btn ghost small ops-push" type="button">一覧を更新</button>
         </div>
-      </div>
+        <p class="muted ops-hint">「表示」で会場モニターが切り替わります。▲▼ の並びは大会ページにも反映されます。</p>
+        <div class="table-wrap ctl-table-wrap">
+          <table class="ctl-table">
+            <thead>
+              <tr><th>順</th><th>演目 / メモ</th><th>状態</th><th>ソース / PIP</th><th>操作</th></tr>
+            </thead>
+            <tbody id="c-rooms"></tbody>
+          </table>
+        </div>
+      </section>
 
-      <h2>演目を選ぶ</h2>
-      <div class="card" style="padding:0;overflow-x:auto;">
-        <table>
-          <thead>
-            <tr><th>題名 / 説明</th><th>状態</th><th>配信</th><th>操作</th></tr>
-          </thead>
-          <tbody id="c-rooms"></tbody>
-        </table>
-      </div>
-      <div class="row" style="margin-top:8px;">
-        <button id="c-refresh" class="btn ghost small">一覧を更新</button>
-        <span id="c-msg" class="muted"></span>
-      </div>
+      <!-- 右: 操作の欄 -->
+      <div class="side-panel ops-side">
+        <section class="card ops-before ctl-now" aria-labelledby="c-now-h">
+          <h3 id="c-now-h">いま表示中</h3>
+          <div id="c-active" class="ctl-active">—</div>
+          <span id="c-viewer-video" class="pill hidden" title="大会の管理・テナント管理の設定（トラック → 大会 → テナントの順）"></span>
+          <div class="ctl-buttons">
+            <button id="c-multiview" class="btn ghost small" type="button">一括プレビュー</button>
+            <button id="c-deck" class="btn ghost small" type="button">Stream Deck を接続</button>
+            <button id="c-qr" class="btn ghost small" type="button">参加QR 非表示</button>
+            <button id="c-standby" class="btn ghost small" type="button">待機画面に戻す</button>
+          </div>
+        </section>
 
-      <h2>ステージ URL（会場・配信先で開いておく）</h2>
-      <div class="card">
-        <div class="muted">会場モニター（コメントスクロール・全画面表示用）</div>
-        <div class="linkish" id="c-url-display"></div>
-        <div class="muted" style="margin-top:10px;">オンライン視聴（画面共有 + 流れるコメント）</div>
-        <div class="linkish" id="c-url-live"></div>
+        <section class="card ops-before" aria-labelledby="c-devices-h">
+          <h3 id="c-devices-h">配信デバイスの状況（NanoKVM）</h3>
+          <div id="c-devices"><span class="muted">—</span></div>
+        </section>
+
+        <section class="card" aria-labelledby="c-pip-h">
+          <h3 id="c-pip-h">外部 PIP オーバーレイ</h3>
+          <p class="muted ops-hint">透過画像を会場映像に重ねます。表示の切り替えは、表の「PIP」で。</p>
+          <div class="ctl-pip-row">
+            <div id="o-thumb-wrap" class="overlay-thumb" title="現在オーバーレイしている画像">
+              <img id="o-thumb" class="hidden" alt="オーバーレイ画像" />
+              <span id="o-thumb-empty" class="muted">画像なし</span>
+            </div>
+            <div class="ctl-pip-side">
+              <label class="ops-field">送出元
+                <select id="o-device" aria-label="PIP の送出元"></select>
+              </label>
+              <button id="o-popout" class="btn ghost small" type="button">実映像で配置を編集</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="c-urls-h">
+          <h3 id="c-urls-h">ステージ URL</h3>
+          <p class="muted ops-hint">押すとコピーします。</p>
+          <div class="ctl-url">
+            <span class="ctl-url-label">会場モニター（映像＋流れるコメント・全画面用）</span>
+            <button id="c-url-live" class="linkish" type="button" title="押すとコピー"></button>
+          </div>
+          <div class="ctl-url">
+            <span class="ctl-url-label">コメントスクロール（映像なし・予備）</span>
+            <button id="c-url-display" class="linkish" type="button" title="押すとコピー"></button>
+          </div>
+        </section>
       </div>
     </div>
-  </div>
+  </main>
 
   <script src="/socket.io/socket.io.js"></script>
+  <script type="module" src="/js/shell.js"></script>
   <script type="module" src="/js/control.js"></script>
 </body>
 </html>

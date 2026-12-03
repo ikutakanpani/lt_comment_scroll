@@ -3,28 +3,20 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>LT Comment Scroll — ライブ視聴</title>
+  <meta name="theme-color" content="#0f1419" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <title>LT Comment Scroll — 会場モニター</title>
   <link rel="stylesheet" href="/css/style.css" />
 </head>
 <body>
   <div id="root" class="live-root">
-    <div class="display-head">
-      <div id="l-title" class="dt">読み込み中…</div>
-      <span id="l-live" class="live-badge">配信待機中</span>
-      <button id="l-dm-toggle" class="gear" title="コメント表示 ON/OFF">💬</button>
-      <button id="l-full" class="gear" title="全画面">⛶</button>
-    </div>
-
     <div id="l-stage" class="live-stage">
-      <img id="l-frame" class="live-frame hidden" alt="配信画面" />
+      <!-- 映像 video はダブルバッファのため livekitView.js が動的に 2 枚挿入する -->
       <div id="l-wait" class="live-wait">配信開始をお待ちください</div>
       <div id="l-dm" class="dm-layer"></div>
-    </div>
-
-    <div id="l-composer" class="composer live-composer">
-      <input id="l-name" type="text" placeholder="表示名" maxlength="32" />
-      <textarea id="l-input" rows="1" placeholder="コメントを流す…" maxlength="500"></textarea>
-      <button id="l-send" class="btn send">送信</button>
     </div>
   </div>
 

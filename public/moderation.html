@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0f1419" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <title>LT Comment Scroll — モデレーション</title>
+  <link rel="stylesheet" href="/css/style.css" />
+  <link rel="stylesheet" href="/css/ops.css" />
+</head>
+<body data-shell>
+  <!-- モデレーションは今の画面で開く（枠＝左のメニュー・下のタブを出す。別のウィンドウにはしない。2026-12-01 利用者の判断。09 §3.1） -->
+  <!-- 続行できないとき（大会が見つからない・見られなくなった） -->
+  <section id="mod-fatal" class="app hidden" style="justify-content:center;">
+    <div class="center-card">
+      <h1>モデレーション</h1>
+      <p id="mod-fatal-msg" style="margin:0;"></p>
+    </div>
+  </section>
+
+  <!-- PC（1100px 以上）は左にコメントの一覧、右に「絞り込み・並び」「投影」「NG 語」（右はスクロールしても残る）。
+       狭い画面は 1 列で、絞り込み・投影 → 一覧 → NG 語の順（絞り込みは畳む）。09 §3.2 -->
+  <section id="mod-main" class="admin-wrap wide hidden">
+    <div class="head">
+      <h1 id="mod-title">モデレーション</h1>
+      <span id="mod-conn" class="pill visible">接続中</span>
+    </div>
+    <div id="mod-msg" class="mod-msg hidden"></div>
+
+    <div class="two-col ops-cols">
+      <!-- 左: コメントの一覧 -->
+      <section class="card ops-main mod-list-card" aria-labelledby="mod-list-h">
+        <div class="ops-card-head">
+          <h3 id="mod-list-h">コメント</h3>
+          <!-- 件数と、保留中の更新の知らせ（同じ場所に重ねる。知らせが出ている間は件数を隠す）。
+               見出しの行の中なので、出入りで一覧は動かない（一覧の上に空きも取らない。2026-12-02） -->
+          <span class="mod-head-info">
+            <button id="mod-pending" class="mod-pending" type="button"></button>
+            <span id="mod-count" class="muted"></span>
+          </span>
+          <button id="mod-reload" class="btn ghost small" type="button">読み直す</button>
+        </div>
+        <div id="mod-list" class="mod-list"></div>
+      </section>
+
+      <!-- 右: 操作の欄 -->
+      <div class="side-panel ops-side">
+        <section id="mod-filter-box" class="card ops-before ops-foldable" aria-labelledby="mod-filter-h">
+          <h3 id="mod-filter-h" class="ops-wide">絞り込み・並び</h3>
+          <label class="ops-field">演目（▶ はオンエア中）
+            <select id="mod-room" title="モデレーションする演目（▶ はオンエア中）"></select>
+          </label>
+          <!-- ステージの演目が別のときの案内。出入りで下の一覧が動かないよう、狭い画面では常に 1 行ぶん確保する -->
+          <div id="mod-stage-note" class="mod-note"></div>
+          <!-- 狭い画面だけ: 並べ替え・絞り込みを畳む（いまの条件を横に出す） -->
+          <button id="mod-filter-toggle" class="ops-fold-btn ops-narrow" type="button" aria-expanded="false" aria-controls="mod-filters">
+            <span>絞り込み・並び</span><span id="mod-filter-sum" class="ops-fold-sum"></span>
+          </button>
+          <div id="mod-filters" class="ops-fold ops-form">
+            <label for="f-sort">並び順</label>
+            <select id="f-sort">
+              <option value="new">新しい順</option>
+              <option value="old">古い順</option>
+              <option value="react">リアクションが多い順</option>
+            </select>
+            <label for="f-react">リアクション</label>
+            <select id="f-react"></select>
+            <label for="f-status">状態</label>
+            <select id="f-status">
+              <option value="all">すべて</option>
+              <option value="visible">表示中</option>
+              <option value="hidden">非表示</option>
+            </select>
+            <label for="f-q">キーワード</label>
+            <input id="f-q" type="text" maxlength="100" placeholder="本文・表示名" />
+          </div>
+        </section>
+
+        <!-- 投影（会場の投影画面へ出しているもの） -->
+        <section class="card ops-before" aria-labelledby="mod-proj-h">
+          <h3 id="mod-proj-h">投影</h3>
+          <div id="mod-proj" class="mod-proj"></div>
+          <div id="lp-bar" class="ops-lp">
+            <label class="ops-field">一覧の見出し（空欄なら自動）
+              <input id="lp-title" type="text" maxlength="40" />
+            </label>
+            <select id="lp-n" aria-label="一覧に出す件数">
+              <option value="3">上位 3 件</option>
+              <option value="5" selected>上位 5 件</option>
+              <option value="8">上位 8 件</option>
+              <option value="10">上位 10 件</option>
+            </select>
+            <button id="lp-go" class="btn small" type="button" title="いまの並び・絞り込みの上位（表示中のコメントのみ）を、一覧として投影画面に表示します">📋 この並びを一覧で投影</button>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="mod-ng-h">
+          <h3 id="mod-ng-h">NG 語（この大会だけ）</h3>
+          <div class="row">
+            <input id="ng-input" class="grow" type="text" placeholder="NG 語を追加" maxlength="64" aria-label="追加する NG 語" />
+            <button id="ng-add" class="btn small" type="button">追加</button>
+          </div>
+          <div id="ng-list" class="ops-tags"></div>
+        </section>
+      </div>
+    </div>
+  </section>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script type="module" src="/js/shell.js"></script>
+  <script type="module" src="/js/moderation.js"></script>
+</body>
+</html>

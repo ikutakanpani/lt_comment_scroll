@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0f1419" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <title>アカウント — LT Comment Scroll</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body data-shell>
+  <main class="app page">
+    <header class="topbar">
+      <strong>アカウント</strong>
+      <button id="ac-logout" class="btn ghost small" type="button">ログアウト</button>
+    </header>
+    <div id="ac-recovered" class="notice-bar hidden">アカウントを回復しました。ほかの端末のログインは解除されています。失くしたパスキーは下の一覧から削除してください。</div>
+    <div id="ac-passkey-nudge" class="notice-bar hidden"></div>
+    <p id="ac-msg" class="alert hidden" role="alert"></p>
+    <section class="sect">
+      <h2>プロフィール</h2>
+      <label class="field"><span>ニックネーム</span><input id="ac-nick" type="text" maxlength="32" autocomplete="nickname" /></label>
+      <label class="field"><span>メールアドレス <small class="muted">（管理者に表示されます）</small></span><input id="ac-email" type="email" autocomplete="email" /></label>
+      <button id="ac-save" class="btn" type="button">保存</button>
+    </section>
+    <section class="sect" id="passkeys">
+      <h2>パスキー</h2>
+      <ul id="ac-passkeys" class="feed"></ul>
+      <button id="ac-add" class="btn" type="button">パスキーを追加</button>
+    </section>
+    <section class="sect hidden" id="sso">
+      <h2>外部サービスでログイン</h2>
+      <p class="muted">連携すると、Google・GitHub のアカウントでもログインできます。</p>
+      <ul id="ac-sso" class="feed"></ul>
+    </section>
+    <section class="sect">
+      <h2>ログイン中の端末</h2>
+      <ul id="ac-sessions" class="feed"></ul>
+      <button id="ac-signout-all" class="btn ghost" type="button">すべての端末からログアウト（この端末も）</button>
+    </section>
+    <section class="sect">
+      <h2>所属テナント</h2>
+      <ul id="ac-tenants" class="feed"></ul>
+    </section>
+    <!-- 明るい・暗いの切り替え。PC は左のメニューの下にあるので、ここはスマホだけ（.sh-narrow-only。2026-12-02） -->
+    <section class="sect sh-narrow-only">
+      <h2>表示</h2>
+      <button id="ac-theme" class="btn ghost" type="button">暗い表示にする</button>
+    </section>
+    <section class="sect">
+      <h2>退会</h2>
+      <p class="muted">アカウントとパスキーを消します。コメントは「退会したユーザ」の名前で残ります。確かめるため、いまのニックネームを入力してください。</p>
+      <label class="field"><span>ニックネームの確認</span><input id="ac-confirm" type="text" /></label>
+      <button id="ac-delete" class="btn danger" type="button">退会する</button>
+    </section>
+  </main>
+  <script type="module" src="/js/shell.js"></script>
+  <script type="module" src="/js/account.js"></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+# LT Comment Scroll v2 — 期限切れのデータの削除のタイマー（毎日 4:30 ごろ。バックアップの 3 時の回の後）
+# 仕様: doc/v2/05_database.md §10。導入は ltcs-purge.service の先頭を参照
+[Unit]
+Description=Daily LT Comment Scroll purge
+
+[Timer]
+OnCalendar=*-*-* 04:30:00
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

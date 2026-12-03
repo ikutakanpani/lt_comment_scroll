@@ -1,0 +1,26 @@
+# ラズパイ視聴 kiosk — systemd ユニット（Chromium を全画面で起動しっぱなしにする）
+#
+# 導入:
+#   sudo install -m0755 deploy/kiosk/start-kiosk.sh /opt/ltcs-kiosk/start-kiosk.sh
+#   echo 'LTCS_KIOSK_URL="https://lt.example.com/kiosk#k=<デバイスキー>"' | sudo tee /etc/default/ltcs-kiosk
+#   （デバイスキーはテナント管理の「デバイス」でキオスクを登録して発行する。v2。doc/v2/08_devices.md §7）
+#   sudo cp deploy/kiosk/ltcs-kiosk.service /etc/systemd/system/ltcs-kiosk.service
+#   sudo systemctl daemon-reload && sudo systemctl enable --now ltcs-kiosk
+#
+# ※ デスクトップ（X）が起動しログイン済みであること。User と XAUTHORITY は環境に合わせる。
+[Unit]
+Description=LT Comment Scroll 視聴 kiosk (Chromium)
+After=graphical.target
+Wants=graphical.target
+
+[Service]
+User=pi
+EnvironmentFile=/etc/default/ltcs-kiosk
+Environment=DISPLAY=:0
+Environment=XAUTHORITY=/home/pi/.Xauthority
+ExecStart=/opt/ltcs-kiosk/start-kiosk.sh
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=graphical.target

@@ -1,13 +1,16 @@
 # LT Comment Scroll 詳細設計書
 
+> **v2 との関係**: この文書は v1（タグ `v1-final`）の記録として残します。v2 では [README.md](../v2/README.md)（v2 の仕様書群（DB は 05、API と Socket は 06、画面は 09））に置き換わりました。仕様書群の入口は [doc/v2/](../v2/README.md)。
+
 - owner:
 - author:
 - status: draft
-- updated: 2026-06-19
+- updated: 2026-11-27
 - related:
   - ../00_project/project_policy.md
   - ../01_requirements/requirements.md
   - ./basic_design.md
+  - ./presenter_lcd_spec.md
 
 ## 1. 目的
 
@@ -41,6 +44,8 @@ lt_comment_scroll/
 ├── doc/                         # 設計文書（本書ほか）
 ├── data/                        # SQLite ファイル(.gitignore)
 │   └── lt_comment.db
+├── assets/
+│   └── fonts/                   # 発表者モニターの画面に使うフォント（Source Han Sans JP Bold・OFL）8.10
 ├── src/
 │   ├── server.js                # 起動・Express・Socket.IO 結線・ルーティング
 │   ├── config.js                # 環境変数読み込み（ポート/パスコード/NG方針）
@@ -55,14 +60,23 @@ lt_comment_scroll/
 │   ├── services/
 │   │   ├── ngWordService.js     # NGワード適用(伏字化/ブロック) ※words を受け取る純関数
 │   │   ├── identity.js          # 入力正規化・author_secret 検証
-│   │   └── rateLimiter.js       # 投稿レート制限
+│   │   ├── rateLimiter.js       # 投稿レート制限
+│   │   └── presenterLcd.js      # 発表者モニター: 映す内容の決定・描画プロセスの起動と見張り 8.10
+│   ├── lcd/                     # 発表者モニターの描画プロセス（本体が fork する別プロセス）8.10
+│   │   ├── worker.js            # 時刻の刻み・合成・IoT サーバへの送信・失敗時の待ち
+│   │   ├── render.js            # 画面の合成（@napi-rs/canvas）
+│   │   ├── iot.js               # IoT サーバ（画面の受け口）への要求
+│   │   └── webpInfo.js          # WebP の大きさの読み取り（伸長前の検査）
 │   ├── http/
 │   │   ├── publicRoutes.js      # イベント情報/部屋一覧/履歴 GET（slug スコープ）
 │   │   └── adminRoutes.js       # 管理(パスコード認可) イベント/部屋CRUD/モデレーション/NG
 │   └── realtime/
 │       ├── socket.js            # join/postComment/edit/delete/react ハンドラ
 │       ├── stream.js            # ライブ配信（画面共有フレーム中継）ハンドラ
-│       └── stage.js             # ステージ（演目のリアルタイム切替）ハンドラ
+│       ├── stage.js             # ステージ（演目のリアルタイム切替）ハンドラ
+│       ├── reflow.js            # コメントの再表示（リアクション契機の間引き・モデレーター操作）8.8
+│       └── projection.js        # 投影状態（固定表示/一覧）の永続・配信 8.9
+│       （このほか liveState.js＝配信中の判定、overlay.js＝外部 PIP の操作。発表者モニターはこれらの変化を受ける）
 └── public/
     ├── index.html               # 参加者: 表示名 + 部屋一覧 + チャット (SPA的に切替)
     ├── display.html             # モニター表示
@@ -70,16 +84,21 @@ lt_comment_scroll/
     ├── present.html             # 発表者（画面共有の配信元）
     ├── control.html             # 会場コントロール（ステージ演目切替）
     ├── admin.html               # 管理画面（イベント作成 + 配下管理）
+    ├── moderation.html          # モデレーター画面（別ウィンドウ。モデレーション/NG/投影）9.3a
     ├── css/
     │   └── style.css
+    ├── qr/                      # 参加用 QR コード画像 <slug>.svg（大会ごとの運用データ。Git 管理外）9.2
     └── js/
         ├── common.js            # 識別子/Cookie/テーマ/API/Socket 接続の共通
+        ├── admin-auth.js        # 管理パスコードの保持と管理 API 呼び出し（管理/モデレーター画面共用）
         ├── danmaku.js           # ニコニコ風の流れるコメント描画（重なり回避なし）
+        ├── projection.js        # 投影（固定表示/一覧）の描画（会場モニター/モニター表示共用）
         ├── participant.js       # 参加者画面ロジック
         ├── display.js           # モニター表示ロジック（部屋固定/ステージ両モード）
         ├── live.js              # ライブ視聴ロジック（部屋固定/ステージ両モード）
         ├── present.js           # 発表者（キャプチャ・フレーム送出）ロジック
         ├── control.js           # 会場コントロール（演目切替）ロジック
+        ├── moderation.js        # モデレーター画面ロジック
         └── admin.js             # 管理画面ロジック
 ```
 
@@ -89,6 +108,7 @@ lt_comment_scroll/
 - services: NG ワード適用・本人性検証・レート制限などの判断ロジック。
 - http: REST エンドポイント。リクエスト検証 → service/repo → レスポンス。
 - realtime: Socket イベント受信 → 検証 → 永続化 → 当該部屋へブロードキャスト。
+- lcd: 発表者モニターの描画プロセス。本体（services/presenterLcd.js）から「映す内容」を受け取り、合成と送信だけを行う。DB には触れない。
 
 ## 5. データベース設計
 
@@ -117,6 +137,7 @@ CREATE TABLE IF NOT EXISTS rooms (
   created_at    INTEGER NOT NULL,          -- epoch ms
   sort_order    INTEGER NOT NULL DEFAULT 0, -- 一覧表示順
   presenter_key TEXT NOT NULL DEFAULT '',   -- ライブ配信開始キー(base64url 16文字・秘匿)
+  projection    TEXT,                       -- 投影状態(JSON)。NULL=なし。8.9 参照
   FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_rooms_event ON rooms(event_id, sort_order);
@@ -162,7 +183,7 @@ CREATE TABLE IF NOT EXISTS ng_words (
 - `db.js` は起動時、events 概念導入前の旧スキーマ（rooms に `event_id` 列が無い等）を検出した場合、開発データを破棄して再作成する（本番運用前提なしの簡易マイグレーション）。
 - slug は `crypto.randomBytes(9).toString('base64url')`（12文字）で生成し、衝突時はリトライする。
 
-追加マイグレーション: `presenter_key`（rooms）・`control_key` / `active_room_id`（events）列を持たない既存 DB には、起動時に `ALTER TABLE ADD COLUMN` で列を追加し、既存行へキーを採番する（`db.js`・冪等）。
+追加マイグレーション: `presenter_key`（rooms）・`control_key` / `active_room_id`（events）列を持たない既存 DB には、起動時に `ALTER TABLE ADD COLUMN` で列を追加し、既存行へキーを採番する（`db.js`・冪等）。`rooms.projection`（投影状態）も同じ方式で追加する（既定 NULL=投影なし）。`devices.iot_device`（発表者モニターの IoT のデバイス番号。INTEGER・既定 NULL）も同じ方式で追加する。デバイス台帳の種別（`devices.kind`）は `nanokvm` / `raspi` / `overlay` / `lcd`（発表者モニター）。`lcd` は接続キーを持たない（`key_hash` は空）。
 
 ### 5.2 コメントの公開表現（クライアント配信形）
 
@@ -234,9 +255,18 @@ CREATE TABLE IF NOT EXISTS ng_words (
 | POST | `/api/admin/events/:slug/rooms` | 部屋作成（title 必須, description 任意） |
 | PATCH | `/api/admin/events/:slug/rooms/:roomId` | 部屋更新（title/description/status/sort_order） |
 | DELETE | `/api/admin/events/:slug/rooms/:roomId` | 部屋削除（コメント・リアクション連鎖削除） |
-| GET | `/api/admin/events/:slug/rooms/:roomId/comments` | モデレーション用（hidden 含む全件） |
-| POST | `/api/admin/comments/:commentId/hide` | コメント非表示化（commentId はグローバル一意） |
-| POST | `/api/admin/comments/:commentId/delete` | コメント削除 |
+| GET | `/api/admin/events/:slug/rooms/:roomId/comments` | モデレーション用（hidden 含む直近 2000 件・昇順・reactions 集計込み）。応答 `{ comments, projection }`（projection は 8.9 の公開表現） |
+| POST | `/api/admin/comments/:commentId/hide` | コメント非表示化（commentId はグローバル一意）。投影中なら投影から外す |
+| POST | `/api/admin/comments/:commentId/delete` | コメント削除。投影中なら投影から外す |
+| POST | `/api/admin/comments/:commentId/flow` | コメントをもう一度流す（`comment:reflow` cause=`moderator` を部屋へ配信）。非表示は `409 COMMENT_HIDDEN` |
+| PUT | `/api/admin/events/:slug/rooms/:roomId/projection` | 投影状態の設定。body `{ kind:'pin', commentId }` / `{ kind:'list', title, commentIds }` / `{ kind:'none' }`。応答 `{ projection }`（8.9） |
+| GET | `/api/admin/devices` | デバイス台帳の一覧。各デバイスに `iotDevice`（発表者モニター以外は null）。発表者モニター（`kind:'lcd'`）には `lcdStatus`（8.10）を付ける |
+| POST | `/api/admin/devices` | デバイス登録（`deviceId`・`kind`・`label`）。応答 `{ device, key }`（接続キーの平文はこの応答だけ）。`kind:'lcd'` は `iotDevice`（1〜2147483647 の整数）が必須（`400 INVALID_IOT_DEVICE`）、ほかの発表者モニターと同じ番号は `409 IOT_DEVICE_IN_USE`、`key` は `null` |
+| PATCH | `/api/admin/devices/:id` | 表示名・種別の変更。発表者モニターは `iotDevice` も変更できる。種別を `lcd` へ／`lcd` から変えるのは `400 INVALID_DEVICE_KIND` |
+| POST | `/api/admin/devices/:id/regenerate-key` | 接続キーの再発行。発表者モニターは `400 INVALID_DEVICE_KIND` |
+| DELETE | `/api/admin/devices/:id` | デバイス削除（括り付けも解除） |
+| GET / POST | `/api/admin/events/:slug/devices` | 大会への括り付けの一覧／追加（body `{ id }`）。出力専用（`raspi`）と発表者モニター（`lcd`）は 1 大会のみ（`409 RASPI_ALREADY_ASSOCIATED` / `409 LCD_ALREADY_ASSOCIATED`） |
+| DELETE | `/api/admin/events/:slug/devices/:id` | 括り付けの解除 |
 | GET | `/api/admin/events/:slug/ng-words` | NG ワード一覧（当該イベント） |
 | POST | `/api/admin/events/:slug/ng-words` | NG ワード追加（word） |
 | DELETE | `/api/admin/events/:slug/ng-words/:word` | NG ワード削除 |
@@ -253,12 +283,12 @@ CREATE TABLE IF NOT EXISTS ng_words (
 
 | イベント | ペイロード | 処理 |
 | --- | --- | --- |
-| `room:join` | `{ roomId }` | 当該 Socket を `room:<roomId>` に join。ack で `{ ok }`。 |
+| `room:join` | `{ roomId }` | 当該 Socket を `room:<roomId>` に join。ack で `{ ok, room, projection }`（projection は現在の投影状態の公開表現・8.9。投影画面の途中接続/再接続/演目切替の同期用）。 |
 | `room:leave` | `{ roomId }` | leave。 |
 | `comment:create` | `{ roomId, authorId, authorSecret, displayName, body }` | 検証→NG適用→保存→`comment:new` を部屋へ broadcast。ack で `{ ok, comment }` か `{ error }`。 |
 | `comment:edit` | `{ commentId, authorSecret, body }` | 本人性検証→NG適用→更新(edited=1)→`comment:update` を部屋へ broadcast。 |
 | `comment:delete` | `{ commentId, authorSecret }` | 本人性検証→削除→`comment:remove` を部屋へ broadcast。 |
-| `reaction:toggle` | `{ commentId, authorId, type }` | トグル→集計→`comment:reactions` を部屋へ broadcast。 |
+| `reaction:toggle` | `{ commentId, authorId, type }` | トグル→集計→`comment:reactions` を部屋へ broadcast。**付与**のときは再表示判定（8.8）を通し、通れば `comment:reflow` も broadcast。 |
 | `stream:start` | `{ roomId, presenterKey }` | 配信キーを定数時間比較で検証→配信者登録（既存配信は引き継ぎ、旧配信者へ `stream:taken-over`）→部屋へ `stream:status`。 |
 | `stream:frame` | `{ roomId, frame }` | 現配信者のみ受理。data URL 形式（jpeg/webp/png）・サイズ上限・最小間隔を検証→最新フレームとしてメモリ保持→部屋へ volatile `stream:frame`。 |
 | `stream:stop` | `{ roomId }` | 現配信者のみ。配信状態を破棄→部屋へ `stream:status`（live:false）。 |
@@ -274,6 +304,8 @@ CREATE TABLE IF NOT EXISTS ng_words (
 | `comment:update` | コメント公開表現 | 対象を本文差し替え・「編集済み」表示。 |
 | `comment:remove` | `{ commentId }` | 対象を表示から除去。 |
 | `comment:reactions` | `{ commentId, reactions }` | 対象のリアクション数を更新。 |
+| `comment:reflow` | `{ roomId, cause, types, comment }` | 会場モニター・発表者プレビューが当該コメントを強調表示でもう一度流す。`cause`=`reaction`（リアクション付与）/`moderator`（モデレーター操作）。`types`=今回付いたリアクション種別の配列（moderator では空）。`comment`=コメント公開表現（5.2）。流れるコメントを持たない画面は無視する。 |
+| `projection:update` | `{ roomId, projection }` | 投影画面が固定表示/一覧を差し替える。`projection`=`{ kind:'none' }` / `{ kind:'pin', comment }` / `{ kind:'list', title, items:[comment…] }`（8.9）。モデレーター画面は投影中表示を更新。 |
 | `room:update` | 部屋表現 | 部屋状態（open/closed・題名）を更新。closed なら入力欄を無効化。 |
 | `room:closed-deleted` | `{ roomId }` | 部屋削除通知。参加者/モニターを一覧へ戻す。 |
 | `stream:status` | `{ roomId, live, startedAt }` | ライブ視聴画面の LIVE/待機表示を切替。 |
@@ -318,6 +350,65 @@ CREATE TABLE IF NOT EXISTS ng_words (
 - 部屋削除時: 削除対象がステージ表示中なら `clearIfActive`（adminRoutes から削除前に呼ぶ）で待機状態へ戻し `stage:update`（null）を通知する。
 - ステージ画面（display.js / live.js のステージモード）: `stage:update` 受信で `room:leave` → 表示リセット →（部屋があれば）履歴/配信状態を取得し `room:join`。切替連打時は roomId 不一致の古い応答を破棄する。再接続時は `event:join` の ack で最新状態へ同期。
 
+### 8.8 コメントの再表示（reflow.js / FR-15・FR-17「もう一度流す」）
+
+会場モニターの流れるコメント向けに `comment:reflow` を `room:<roomId>` へ配信する。契機は 2 つ。
+
+- `reaction`: `reaction:toggle` が**付与**（`reactionRepo.toggle` の戻り値 true）で、対象コメントが `visible` のとき。取消では配信しない。
+- `moderator`: 管理 API `POST /api/admin/comments/:commentId/flow`（管理パスコード認可）。間引きは掛けない。
+
+リアクション契機は、認証のない参加者の操作で会場の画面を動かす経路になるため、次の順で間引く。**いずれもリアクション自体（件数の記録・`comment:reactions` の配信・ack）は止めず、再表示だけを間引く。**
+
+| # | 単位 | 規則 | 既定値 |
+| --- | --- | --- | --- |
+| 1 | 同一（コメント × authorId × 種別） | 一度再表示の契機になったら一定時間は再び契機にしない（取消→再付与の連打対策） | 10 分（`repeatTtlMs`） |
+| 2 | 接続（Socket） | トークンバケット。使い切ると当該接続からの契機を無視 | バースト 5・回復 0.5 回/秒 |
+| 3 | 同一コメント | 集約。1 件目は即時に配信し、以後 `windowMs` の間に付いた分は種別をまとめて窓の終わりに 1 回配信（窓内に追加が続く限り窓ごとに 1 回） | 5 秒（`REFLOW_WINDOW_MS`） |
+| 4 | 部屋 | トークンバケット。使い切った分は破棄せず 3 の保留に回し、次の窓で再試行する | バースト 8・回復 2 回/秒 |
+
+- 窓の終わりに配信する時点でコメントが削除・非表示になっていれば配信しない。窓の間に付けて取り消された種別（配信時点で件数 0）は `types` から除き、残りが無ければ配信しない。
+- ペイロードの `types` は今回の配信に含めるリアクション種別（`config.reactionTypes` の部分集合）、`comment.reactions` は配信時点の全種別の件数。
+- 状態（契機の記録・集約中のコメント・バケット）はメモリのみ。再起動で失われても支障はない（次のリアクションから通常どおり動作）。
+- `REACTION_REFLOW=off` でリアクション契機の再表示を無効化できる（モデレーター操作の「もう一度流す」は影響を受けない）。
+
+### 8.9 投影状態（projection.js / FR-17 固定表示・一覧）
+
+- 演目（部屋）ごとに投影状態を 1 つ持ち、`rooms.projection` に JSON で永続する（NULL=なし）。
+  - 固定表示: `{"kind":"pin","id":"<commentId>"}`
+  - 一覧: `{"kind":"list","title":"<見出し>","ids":["<commentId>", …]}`（順序=表示順）
+- 設定は管理 API `PUT /api/admin/events/:slug/rooms/:roomId/projection`（管理パスコード認可）。
+  - `kind:'pin'`: `commentId` が当該部屋の `visible` コメントであること。存在しない/他部屋は `404 NOT_FOUND`、非表示は `409 COMMENT_HIDDEN`。
+  - `kind:'list'`: `commentIds`（配列）から、当該部屋の `visible` コメントだけを順序を保って重複排除し、先頭から最大 10 件（`config.projection.maxItems`）を採用する。1 件も残らなければ `400 EMPTY_LIST`。`title` は制御文字を除去し 40 文字（`maxTitleLen`）に切り詰める（空可）。
+  - `kind:'none'`: 解除。それ以外の `kind` は `400 INVALID_KIND`。
+  - 固定表示と一覧は排他（後から設定した方で上書き）。
+- 公開表現（`projection.publicState(room)`）はコメント本体を解決して返す。その時点で非表示・削除済みのコメントは除外し、結果が空なら `kind:'none'` とする。
+  - `{ kind:'none' }` / `{ kind:'pin', comment }` / `{ kind:'list', title, items:[comment…] }`（comment は 5.2 の公開表現）
+- 配信: 状態が変わるたびに `projection:update { roomId, projection }` を `room:<roomId>` へ broadcast。`room:join` の ack と、管理 API のコメント一覧応答にも現在値を含める。
+- コメントの非表示・削除（管理 API・本人による `comment:delete`）時は `projection.onCommentGone` が投影状態から当該コメントを取り除き、変化があれば `projection:update` を配信する（一覧が空になれば解除）。部屋の削除時は行ごと消える。
+- リアクション件数・本文編集の反映は、投影画面側が既存の `comment:reactions` / `comment:update` を受けて表示中の項目をその場で更新する（サーバーは再配信しない）。一覧の順序は投影時点のまま固定。
+
+### 8.10 発表者モニター（presenterLcd.js / lcd/ / FR-18）
+
+全体と画面の配置・更新の決まり・IoT サーバとのやりとりは `presenter_lcd_spec.md` を正とする。ここでは実装の割り振りを定める。
+
+- **有効条件**: `IOT_SCREEN_TOKEN`（32 文字以上・空白なし）が設定されていること。未設定なら `presenterLcd.init()` は何もせず、タイマーも子プロセスも持たない。
+- **対象**: 種別 `lcd` のデバイスで、IoT のデバイス番号があり、大会に括り付いているもの（括り付けは 1 大会）。同じ番号が重なった場合は先の 1 台だけを対象にする。
+- **映す内容（本体が作る）**: 液晶ごとに次を作る（`presenterLcd.computeTargets()`）。
+  - `state`: `live`（ステージに演目があり `liveState.statusPayload(sourceResolve.effectiveKey(room)).live`）/ `stop`（演目あり・配信なし）/ `wait`（`events.active_room_id` が無い）
+  - `title`（演目の題名。待機中は大会名）、`overlayVisible`（演目あり かつ `rooms.overlay_visible`）、`overlay`（`{ eventId }` または null。画像そのものは別に渡す）
+  - 液晶での文言は `live`＝「投影中」、`stop`＝「投影停止」、`wait`＝「待機中」（描画プロセスの `lcd/render.js` が持つ）
+- **作り直すきっかけ**: `presenterLcd.touch()`（次の箇所から呼ぶ。数十ミリ秒まとめてから作り直す）と、1 秒ごとの定期実行（取りこぼしの備え）。前回と同じなら描画プロセスへは送らない。
+  - `liveState` の配信中の変化（`liveState.onChange`）、`stage.setActiveRoom`、`overlay:set-visible`、`overlay:clear`、`source:set`、管理 API の大会・部屋・デバイス・括り付けの変更
+  - オーバーレイ画像の push は呼ばない（定期実行で拾う）。画像を描画プロセスへ渡すのは、大会ごとに最短 `LCD_IMAGE_INTERVAL_MS` に 1 回。クリアはすぐ渡す。
+- **描画プロセス**: `child_process.fork('src/lcd/worker.js', { serialization: 'advanced', execArgv: [], env: { PATH, TZ, NODE_ENV } })`。
+  - 本体 → 描画: `{ t:'init', cfg }`（宛先・トークン・フォント・時間の設定）、`{ t:'targets', list:[{ id, iot, model }] }`（全量の入れ替え）、`{ t:'image', eventId, version, buf }`（buf=null で破棄）
+  - 描画 → 本体: `{ t:'ready' }`、`{ t:'status', id, iot, s }`（管理画面用の状態）、`{ t:'fatal', reason }`（ライブラリ・フォントを読み込めない。直後に終了コード 78 で終わる）
+  - 描画プロセスは 1 秒ごと（秒の変わり目）に、液晶ごとに「映る内容の鍵」（状態・時計の文字列・題名・画像の版・PIP 表示の可否・画面の大きさ）を作り（時計の文字列は、`live`・`stop` では秒まで、`wait` では「時:分」）、前回送った鍵と違うとき、または同じ鍵のまま 60 秒たったときに、合成して送る。送信は液晶ごとに同時に 1 つで、待っている画面は最新の 1 枚だけ。送るものが無い間は、10 秒ごとに状態（`GET …/status`）だけを取り直す。失敗の後は、直ったときに同じ内容でも送り直す。
+  - 一覧から消えた液晶（括り付けの解除・削除・番号の変更）には「未割り当て」を 1 回送る。親との通信路が切れたとき（本体の終了・異常終了）と SIGTERM / SIGINT を受けたときは、「LT 停止中」を 1 回送って（最長 1.5 秒）終わる。
+  - WebP は、伸長する前にヘッダーから大きさを読み、縦×横が 400 万画素を超えるものは伸長しない。
+- **見張り**: 描画プロセスが終了コード 78 以外で終わったら起動し直す（1・2・5・10・30 秒。60 秒動き続けたら 1 秒に戻す）。起動し直したら init・画像・targets を渡し直す。`ready` を返す前に終わるのが 5 回続いたら、起動し直すのをやめる（`lcdStatus` は `error` / `renderer`）。
+- **管理画面用の状態（`lcdStatus`）**: `{ state, code?, httpStatus?, online?, width?, height? }`。`state` は `disabled`（トークン未設定）/ `unbound`（括り付けなし）/ `pending`（結果待ち）/ `ok` / `error`。`code` は IoT サーバの `error`（`unauthorized`・`disabled`・`not_found`・`no_screen` など）、`network`（接続不可・時間切れ）、`renderer`（描画プロセスを起動できない）、`no_number`（番号が未設定）。
+
 ## 9. 画面詳細設計
 
 ### 9.1 参加者画面（`index.html` + `participant.js`）
@@ -343,6 +434,13 @@ URL `/:slug`（または `/:slug/room/:roomId`）。`participant.js` は先頭�
 - 常時最下部追従の自動スクロール（最新が下端）。
 - 表示調整パネル（⚙）: 文字サイズ・行間・自動スクロール速度は端末 localStorage（`ltcs.display`）保持。テーマは共通 Cookie（11.3）で切替。
 - `hidden` 化・削除・編集・リアクションもリアルタイム反映。投稿欄は持たない。
+- リアクション時の再表示（`comment:reflow`）は**行わない**（件数バッジの更新のみ。FR-15）。
+- 投影（8.9）: フィード領域（`#d-stage`）に `projection.js` を載せる。固定表示はフィードの上にドック表示（フィードを覆わない）、一覧はフィード全面に重ねる。`room:join` の ack と `projection:update` で同期し、演目切替・待機・部屋削除で消す。固定表示の出入りでフィードの高さが変わるため、反映後にフィードを最下部へ寄せ直す。文字サイズ（`--d-font`）・行間（`--d-gap`）は投影カードにも継承させるため `#d-stage` に設定する。
+- 参加用 QR コード（FR-07。2026-11-27 追加）: 大会ごとの画像 `public/qr/<slug>.svg` が置かれている大会だけ、フィード領域（`#d-stage`）の右上に常時表示する（部屋固定・ステージの両モード、待機中も表示）。
+  - 仕組み: `display.js` の `mountEventQr()` が起動時に `<img class="display-qr" src="/qr/<slug>.svg">` を `#d-stage` へ追加する。読み込めたら表示して `#d-stage` に `has-qr` を付け、読み込めなければ（画像が無い大会）要素を取り除く。サーバ側の処理・設定・DB は使わない（静的ファイルの配置だけで有効／無効が切り替わり、サーバの再起動は要らない。開いている画面には再読み込みで反映される）。
+  - 配置: `position: absolute` でヘッダの下・画面右端に置く。大きさは `.display-stage` の `--qr-size`（既定 `min(40vh, 32vw)`＝画面の高さの約 40%。白い枠を含む 1 辺）、端からの距離は `--qr-gap`。白地はテーマによらず固定。
+  - 重なり: 流れるコメントは QR を避けない（上へ流れた古いコメントの右端に重なる。投影と同じ方針）。固定表示・一覧（投影）は `has-qr` のとき右側を空け、QR と重ならない幅にする。表示調整パネル（⚙）は QR より前面。
+  - 画像: QR は誤り訂正レベル M・周囲 4 モジュールの余白込みの SVG。エンコードする URL は画像作成時に決める（参加者 URL `https://<公開ホスト>/<slug>/`）。画像は大会ごとの運用データなので Git では管理しない（`.gitignore` の `public/qr/`）。slug を知らなければ画像の URL は分からない（ディレクトリ一覧は配信しない）。
 
 ### 9.2a ライブ視聴画面（`live.html` + `live.js`）
 
@@ -351,13 +449,16 @@ URL `/:slug`（または `/:slug/room/:roomId`）。`participant.js` は先頭�
 - ステージ: `img`（`object-fit: contain`・黒背景）へ `stream:frame` の data URL をそのまま代入。非配信時は待機表示を重畳（直前フレームは消さない）。
 - 流れるコメント: `comment:new` 受信ごとに `danmaku.js` の `push(body)`。縦位置は `Math.random()` による純粋ランダムで、**重なり回避（レーン管理・衝突判定・位置調整）は実装しない**（特許配慮の恒久方針。`danmaku.js` 冒頭コメントに明記）。横断は Web Animations API の linear アニメーション（約 7〜9 秒・揺らぎ付き）、終了で DOM から除去。同時表示は上限 120 件で古いものから間引く。
 - ヘッダ: LIVE バッジ・コメント表示 ON/OFF・全画面化。下部に表示名 + コメント投稿欄（`comment:create`、参加者画面と同一契約。closed 部屋では無効化）。
+- 再表示（8.8）: `comment:reflow` 受信で `danmaku.push(body, { className, badges, duration })`。強調は枠付きの帯（`.dm-reflow`）とし、本文の前にバッジを置く。`cause=reaction` は `types` の種別ごとに「絵文字 + 現在の件数」、`cause=moderator` は 📌 と件数 1 以上の全種別（`.dm-pick`）。縦位置は通常と同じ純粋ランダムで、横断時間だけ少し長くする（約 9〜11 秒）。
+- 投影（8.9）: ステージ（`#l-stage`）に `projection.js` を載せる（z-index: 映像 0 < PIP 1 < 待機 2 < 流れるコメント 3 < 投影 4）。固定表示は画面下部のカード、一覧は中央のパネル。文字サイズはステージの高さ基準で算出する（4K・等倍表示でも比率が保たれる）。流れるコメントは投影の背面を通り、投影を避ける位置調整はしない。
+- Socket ルームへの join は接続ごとに失われるため、再接続時（`connect`）は同じ部屋でも `room:join` をやり直す（部屋固定モードの初回接続を含む）。
 
 ### 9.2b 発表者画面（`present.html` + `present.js`）
 
 - URL `/:slug/present/:roomId?key=<presenterKey>`（key はクエリから自動入力・手入力も可）。
 - 「画面共有を開始」→ サイト設定から画質プリセットを再取得（`loadSiteSettings(true)`）→ `getDisplayMedia`（video のみ・プリセットの fps 指定）→ `stream:start` 成功でキャプチャループ開始。
 - キャプチャループ: プリセットの fps 間隔で video → canvas（プリセットの最大幅へ縮小）→ `toDataURL('image/jpeg', プリセットの品質)`。直前フレームと同一文字列なら送信を間引き、無変化でも 5 秒ごとに 1 枚は送る（キーフレーム）。ステータス行に適用中のプリセット・解像度・フレームサイズを表示。
-- プレビュー上に視聴者と同じ流れるコメントを重畳（`comment:new` → danmaku）。
+- プレビュー上に視聴者と同じ流れるコメントを重畳（`comment:new` → danmaku）。再表示（`comment:reflow`）も視聴者と同じ強調表示で流す。投影の固定表示・一覧はプレビューには出さない。
 - 終了処理: 停止ボタン／ブラウザの「共有を停止」（track `ended`）→ `stream:stop`。`stream:taken-over` 受信・再接続失敗時はローカルのキャプチャを停止して通知表示。Socket 再接続時は共有が生きていれば `stream:start` を再送して配信を継続する。
 - 制約: `getDisplayMedia` はセキュアコンテキスト必須（localhost 以外は HTTPS 必須）。
 
@@ -376,8 +477,27 @@ URL `/:slug`（または `/:slug/room/:roomId`）。`participant.js` は先頭�
 - イベント詳細ヘッダ: 参加者 URL に加え、会場コントロール URL（`/:slug/control?key=<controlKey>`・秘匿）とステージ URL（`/:slug/stage/display`・`/:slug/stage/live`）のコピー導線。
 - イベント選択後の配下管理（同一画面下部に展開）:
   - 部屋管理: 作成フォーム、一覧（題名・状態・コメント数・各行の入室 URL `/:slug/room/:roomId`／モニター URL `/:slug/display/:roomId`／ライブ視聴 URL `/:slug/live/:roomId`／発表者 URL `/:slug/present/:roomId?key=<presenterKey>`（秘匿・発表者本人のみに共有）のコピー・題名編集・受付終了/再開・削除）。
-  - モデレーション: 部屋を選んでコメント一覧（hidden 含む）を表示し、非表示／削除を実行。
-  - NG ワード（当該イベントのみ）: 一覧・追加・削除。
+  - デバイスの括り付け: 台帳のデバイスを選んで括り付ける。出力専用（ラズパイ）は表示モードを選べる。発表者モニターは、括り付けた大会のステージに追従する（選ぶものは無い）。
+  - モデレーション・NG ワード: 「モデレーション画面を開く」ボタンのみを置き、操作は別ウィンドウのモデレーター画面（9.3a）で行う。ボタンは `window.open('/admin/moderation?slug=<slug>', 'ltcs_mod_<slug>', …)` を **noopener なし**で開く（sessionStorage のパスコードを新ウィンドウへ引き継ぐため）。
+- デバイス台帳（大会の選択とは独立）: 登録フォーム（デバイスID・種別・表示名。種別が「発表者モニター（IoT 液晶）」のときだけ **IoT のデバイス番号**の入力欄を出す）と一覧。
+  - 一覧の「端末ごとの設定」列: ラズパイは流れるコメントの文字サイズ（−／＋）、発表者モニターは IoT のデバイス番号（「変更」で入力し直す）と状態（8.10 の `lcdStatus` を文言にして表示。発表者モニターが 1 台でもあれば 5 秒ごとに一覧を取り直し、状態の文言だけを書き換える。行の作り直しはしない）。
+  - 発表者モニターは接続キーを持たないので、登録時にキーを表示せず、「キー再発行」のボタンも出さない。
+- ヘッダにテーマ切替を配置。
+
+### 9.3a モデレーター画面（`moderation.html` + `moderation.js`）
+
+- URL `/admin/moderation?slug=<slug>`。管理画面から別ウィンドウで開く（直接開いてもよい）。
+- 認可: sessionStorage（`ltcs.admin.pass`）のパスコードを `X-Admin-Passcode` に付けて管理 API を呼ぶ（`admin-auth.js`）。未保持・401 のときは画面内のパスコード入力へ切り替える。
+- コメント欄:
+  - 部屋 select（管理 API の部屋一覧。ステージ表示中の演目に「▶」を付け、初期選択にする）。選択すると Socket の `room:join` で当該部屋を購読し、**ack（購読の確立）を待ってから** `GET …/comments` を読む（逆順だと一覧の取得後〜購読開始前に投稿されたコメントを取りこぼすため。読み込み中に届いたイベントがあれば読み込み後にもう一度差分取得する）。
+  - リアルタイム反映: `comment:new`（追加）/ `comment:update`（本文）/ `comment:reactions`（件数）は差分適用、`comment:remove` は非表示か削除か区別できないため一覧を再取得する。`projection:update` で投影中表示を更新。再接続時は再 join + 再取得。
+  - 並べ替え: 新しい順（既定）/ 古い順 / リアクションが多い順。絞り込み: リアクション（すべて / 付いたもののみ / 種別指定）・状態（すべて / 表示中 / 非表示）・本文と表示名の部分一致。種別指定 + 「多い順」のときはその種別の件数で並べる。すべてクライアント側で行う。
+  - 各行: 表示名・時刻・状態・編集済み・リアクション件数（種別ごと + 合計）・本文と、操作ボタン「投影（固定）／投影を解除」「流す」「非表示」「削除」。非表示のコメントは投影・流す不可。
+  - 誤操作防止: 一覧上にポインタがある間は、行の追加・削除・並び替え（位置が動く変更）を保留して通知バーに件数を出し、ポインタが外れるかバーを押した時点で反映する。件数・本文・状態の更新は行の位置を変えずにその場で反映する（削除された行は、反映までその位置で操作不可の表示にする）。後から出入りする通知類（保留の通知バー・ステージ切替の案内・投影欄）は常に領域を確保し、完了/エラーのメッセージは画面下部に重ねて出す（出入りで一覧を動かさない）。並べ替え・絞り込みの変更は操作者自身の操作なので即時に反映する。
+  - 状態を示す class に `hidden` は使わない（共通の `.hidden { display:none }` と衝突するため `off` を使う。11 章）。
+- 投影欄: 現在の投影状態（なし / 固定表示中 / 一覧投影中）と「投影を解除」。一覧の投影は「見出し（空なら並び順・絞り込みから自動生成）」と件数（3 / 5 / 8 / 10、既定 5）を指定し、**いまの並び・絞り込みの上位 N 件（表示中のコメントのみ）**を `PUT …/projection { kind:'list' }` で送る。
+- ステージの演目が切り替わっても対象の部屋は自動では切り替えず、通知（「この演目へ移動」）のみ出す（操作中の一覧が入れ替わる事故を避ける）。
+- NG ワード欄: 一覧・追加・削除（従来の管理画面と同じ API）。
 - ヘッダにテーマ切替を配置。
 
 ## 10. ルーティング設計（HTTP）
@@ -386,6 +506,7 @@ URL `/:slug`（または `/:slug/room/:roomId`）。`participant.js` は先頭�
 | --- | --- |
 | `/` | `/admin` へ 302 リダイレクト |
 | `/admin` | `public/admin.html`（主催者・固定） |
+| `/admin/moderation` | `public/moderation.html`（モデレーター画面。大会はクエリ `?slug=`） |
 | `/:slug` | `public/index.html`（参加者・部屋一覧。JS が slug を読む） |
 | `/:slug/room/:roomId` | `public/index.html`（参加者・直接入室） |
 | `/:slug/display/:roomId` | `public/display.html`（モニター） |
@@ -398,7 +519,7 @@ URL `/:slug`（または `/:slug/room/:roomId`）。`participant.js` は先頭�
 | `/socket.io/...` | Socket.IO |
 | 静的 | `public/`（css/js）。`express.static(..., { index: false })` で `/` の自動 index 配信を抑止し上記リダイレクトを優先 |
 
-- ルート評価順: `/api/admin` → `/api` → `express.static` → `/` → `/admin` → `/:slug/stage/display` → `/:slug/stage/live` → `/:slug/control` → `/:slug/display/:roomId` → `/:slug/live/:roomId` → `/:slug/present/:roomId` → `/:slug/room/:roomId` → `/:slug`。slug は 12 文字ランダムのため `admin` 等の固定パスと衝突しない。
+- ルート評価順: `/api/admin` → `/api` → `express.static` → `/` → `/admin` → `/admin/moderation` → `/:slug/stage/display` → `/:slug/stage/live` → `/:slug/control` → `/:slug/display/:roomId` → `/:slug/live/:roomId` → `/:slug/present/:roomId` → `/:slug/room/:roomId` → `/:slug`。slug は 12 文字ランダムのため `admin` 等の固定パスと衝突しない。
 
 ## 11. スタイリング設計
 
@@ -407,6 +528,7 @@ URL `/:slug`（または `/:slug/room/:roomId`）。`participant.js` は先頭�
 - モニター: 高コントラスト・大フォント。下端に最新が来る縦積み。
 - 管理: 情報密度優先のテーブル/フォーム。
 - すべてのユーザー入力は `textContent` で挿入し HTML 化しない。
+- 状態ラベル（`.pill`）: 肯定側は `visible`（受付中・表示中・接続中）、否定側は `off`（終了・オフライン・非表示・切断）。**状態を表す class 名に `hidden` を使わない**。`hidden` は要素を消す共通ユーティリティ（`.hidden { display:none !important }`）で、状態 class として付けるとラベルごと表示されなくなる（管理画面の「終了」、コントロール画面の「終了」「○ オフライン」が表示されていなかった不具合の原因。2026-11-15 に `off` へ統一して修正）。
 
 ### 11.3 テーマ（ダーク／ライト）
 
@@ -428,6 +550,17 @@ URL `/:slug`（または `/:slug/room/:roomId`）。`participant.js` は先頭�
 | `RATE_BURST` | 5 | バースト許容 |
 | `STREAM_MAX_FRAME_CHARS` | 6000000 | 配信フレーム（data URL）の文字数上限（最高画質プリセット対応） |
 | `STREAM_MIN_FRAME_INTERVAL_MS` | 150 | フレーム受理の最小間隔（サーバー側スロットル） |
+| `REACTION_REFLOW` | `on` | `off` でリアクション契機のコメント再表示を無効化（8.8） |
+| `REFLOW_WINDOW_MS` | 5000 | 同一コメントの再表示をまとめる間隔（8.8 の規則 3） |
+| `OVERLAY_CORS_ORIGINS` | `*` | 外部 PIP オーバーレイの送出（`/api/overlay/push`）と確認用の取得を、別オリジンのブラウザから呼べるオリジン。`*`＝どこからでも / カンマ区切りの一覧 / `off`＝許可しない（`overlay_push_spec.md` 3.4） |
+| `LIVEKIT_SYNC_INTERVAL_MS` | 60000 | 配信中の把握し直し: 起動時と、この間隔で LiveKit の RoomService に公開中の映像トラックを問い合わせ、配信中の把握を補正する（読み取りのみ）。0 で無効（`live_sync_spec.md`） |
+| `PREVIEW_SERVICE_KEY` | （なし） | 一括プレビュー: VM1 のプレビュー変換プログラムが LT に仕事を聞くためのサービスキー（32 文字以上）。未設定なら機能ごと無効（`multiview_spec.md`）。変換後の映像は `PREVIEW_WIDTH`(480) / `PREVIEW_HEIGHT`(270) / `PREVIEW_FPS`(10) / `PREVIEW_BITRATE`(200000) で変えられる |
+| `IOT_SCREEN_TOKEN` | （なし） | 発表者モニター: IoT サーバの画面の受け口のトークン（32 文字以上）。未設定なら機能ごと無効（8.10） |
+| `IOT_SCREEN_URL` | （既定なし。例 `https://iot.example.com`） | 発表者モニター: IoT サーバの入口。未設定なら発表者モニターは無効 |
+| `LCD_IMAGE_INTERVAL_MS` | 1000 | 発表者モニター: オーバーレイ画像の差し替えを反映する最短の間隔（下限 200） |
+| `LCD_HTTP_TIMEOUT_MS` | 5000 | 発表者モニター: IoT サーバの応答を待つ時間 |
+| `LCD_FONT_PATH` | `assets/fonts/SourceHanSansJP-Bold.otf` | 発表者モニター: 画面に使うフォント |
+| `LCD_BACKOFF_SCALE` | 1 | 発表者モニター: 失敗後に待つ時間の倍率（検証用） |
 
 ## 13. 実装上の推奨事項
 
@@ -447,6 +580,8 @@ URL `/:slug`（または `/:slug/room/:roomId`）。`participant.js` は先頭�
 
 - 本人性トークンは要件どおり Cookie 保存（6.1）。秘密値を JS から扱う必要があるため非 HttpOnly。会場 LAN 想定では許容だが、公開ネットワークで運用する場合は HTTPS 必須・トークン窃取リスクを要再評価。
 - Socket 不通時の REST フォールバックは未対応。
-- リアクション種別は `type` 列で多種対応可能だが、初期 UI は `like` 1 種。
+- ~~リアクション種別は `type` 列で多種対応可能だが、初期 UI は `like` 1 種。~~ → 5 種（`like` / `smile` / `cry` / `surprise` / `praise`。`config.reactionTypes` とクライアント `REACTIONS` を一致させる）を実装済み。
+- 再表示の間引き値（8.8）は当日規模で要調整。`reaction:toggle` 自体にはレート制限が無い（件数の整合はトグルで保たれるが、過剰な呼び出しの抑止は未対応）。
+- 投影の一覧は投影時点の順序で固定（8.9）。順位の自動更新が必要になったら、サーバー側で並び順の条件を持つ方式へ拡張する。
 - レート制限の具体値（RATE_PER_SEC/BURST 初期値）の妥当性は当日規模で要調整。
 - オンライン人数表示の要否（requirements 13 と連動）。

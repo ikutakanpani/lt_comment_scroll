@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0f1419" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <title>オーバーレイ配置 — LT Comment Scroll</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div id="oe-root" class="live-root">
+    <div class="display-head">
+      <div id="oe-title" class="dt">オーバーレイ配置</div>
+      <span id="oe-live" class="live-badge">接続中…</span>
+    </div>
+    <div id="oe-stage" class="live-stage">
+      <div id="oe-wait" class="live-wait">接続中…</div>
+      <!-- 実映像の上に重ねる編集レイヤ（16:9 内側枠に合わせて JS 配置）-->
+      <div id="oe-editlayer" class="overlay-edit-layer">
+        <div id="oe-frame" class="overlay-edit-frame">
+          <div id="oe-pbox" class="overlay-pbox hidden">
+            <img id="oe-pimg" class="overlay-pimg" alt="" draggable="false" />
+            <span class="o-handle o-handle-nw" data-h="nw"></span>
+            <span class="o-handle o-handle-ne" data-h="ne"></span>
+            <span class="o-handle o-handle-sw" data-h="sw"></span>
+            <span class="o-handle o-handle-se" data-h="se"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="overlay-edit-bar">
+      <div id="oe-status" class="muted">画像：—</div>
+      <label class="switch" id="oe-lock-wrap" title="ON の間、送出端末が指定した位置を無視し、ここでの配置を維持します">
+        <input id="oe-lock" type="checkbox" />
+        <span class="switch-track"><span class="switch-thumb"></span></span>
+        <span class="switch-label">位置を固定<span class="switch-sub">送出端末の位置指定を無視</span></span>
+      </label>
+      <span class="grow"></span>
+      <label class="o-field">X（左%）<input id="oe-x" type="number" min="0" max="100" step="1" /></label>
+      <label class="o-field">Y（上%）<input id="oe-y" type="number" min="0" max="100" step="1" /></label>
+      <label class="o-field">幅（%）<input id="oe-w" type="number" min="1" max="100" step="1" /></label>
+      <label class="o-field">高さ（%）<input id="oe-h" type="number" min="1" max="100" step="1" /></label>
+      <button id="oe-apply" class="btn small">位置を適用</button>
+      <button id="oe-clear" class="btn ghost small">画像をクリア</button>
+      <span id="oe-msg" class="muted"></span>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script type="module" src="/js/overlay-edit.js"></script>
+</body>
+</html>

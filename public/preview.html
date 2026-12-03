@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0f1419" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <title>プレビュー — LT Comment Scroll</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <div id="pv-root" class="live-root">
+    <div class="display-head">
+      <div id="pv-title" class="dt">プレビュー</div>
+      <span id="pv-live" class="live-badge">接続中…</span>
+    </div>
+    <div id="pv-stage" class="live-stage">
+      <div id="pv-wait" class="live-wait">接続中…</div>
+    </div>
+  </div>
+  <script type="module" src="/js/preview.js"></script>
+</body>
+</html>

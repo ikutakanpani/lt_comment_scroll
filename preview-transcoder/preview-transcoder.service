@@ -1,0 +1,28 @@
+# LT 一括プレビュー用のプレビュー変換（VM1）。置き場所: /etc/systemd/system/preview-transcoder.service
+[Unit]
+Description=LT preview transcoder (multiview)
+After=network-online.target livekit-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/lt-preview-transcoder
+EnvironmentFile=/etc/lt-preview-transcoder.env
+# SDK のログをデバッグ出力にしない
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node index.mjs
+# 終了コードが 0 でも起動し直す（常駐）。ただし設定の不足（終了コード 78）では起動し直さない（繰り返しを避ける）
+Restart=always
+RestartSec=3
+RestartPreventExitStatus=78
+# 配信（LiveKit SFU）の分の CPU を残す（4 コア中 2.5 コアまで）
+CPUQuota=250%
+MemoryMax=1G
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

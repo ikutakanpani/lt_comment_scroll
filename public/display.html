@@ -3,6 +3,11 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0f1419" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
   <title>LT Comment Scroll — モニター</title>
   <link rel="stylesheet" href="/css/style.css" />
 </head>
@@ -13,7 +18,11 @@
       <span id="d-status" class="badge"></span>
       <button id="d-gear" class="gear" title="表示調整">⚙</button>
     </div>
-    <div id="d-feed" class="display-feed"></div>
+    <!-- d-stage: フィード領域。モデレーター画面からの投影（固定表示/一覧）を projection.js が
+         先頭へ挿入する（固定表示はフィードの上にドック、一覧はこの領域の全面に重ねる）。 -->
+    <div id="d-stage" class="display-stage">
+      <div id="d-feed" class="display-feed"></div>
+    </div>
   </div>
 
   <!-- 表示調整パネル -->

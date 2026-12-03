@@ -1,0 +1,39 @@
+# LT Comment Scroll v2 — DB のバックアップ（ltcs-backup.timer から毎時。取るかどうかはスクリプトが決める）
+# 仕様: doc/v2/05_database.md §9・§12
+#
+# 前提: グループと置き場所を作っておく（所有者 postgres・グループ ltcs-backup・2750。ファイルは 0640）
+#        setgid（2750 の 2）で、作ったファイルが ltcs-backup のグループを受け継ぐ（postgres は ltcs-backup に入れない）
+#        sudo groupadd --system ltcs-backup
+#        sudo install -d -o postgres -g ltcs-backup -m 2750 /var/backups/ltcs
+# 導入:  sudo cp deploy/ltcs-backup.service deploy/ltcs-backup.timer /etc/systemd/system/
+#        sudo systemctl daemon-reload && sudo systemctl enable --now ltcs-backup.timer
+# 設定:  /etc/ltcs-backup.env（無くてもよい。LTCS_BACKUP_DIR・LTCS_BACKUP_KEEP・LTCS_BACKUP_DB・LTCS_BACKUP_DAILY_HOUR）
+#        /etc/ltcs.env は読まない（バックアップに秘密は要らない）。置き場所を変えたら ReadWritePaths も合わせる。
+# 確認:  systemctl list-timers ltcs-backup.timer ／ journalctl -u ltcs-backup ／ cat /var/backups/ltcs/ltcs-backup.state
+[Unit]
+Description=LT Comment Scroll database backup
+After=postgresql.service
+Requires=postgresql.service
+
+[Service]
+Type=oneshot
+User=postgres
+Group=postgres
+EnvironmentFile=-/etc/ltcs-backup.env
+ExecStart=/opt/lt_comment_scroll/deploy/ltcs-backup.sh
+UMask=0027
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+
+# ---- ハードニング ----
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/backups/ltcs
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes

@@ -1,129 +1,104 @@
 # LT Comment Scroll
 
-LT（ライトニングトーク）大会向けの、アカウント登録不要・リアルタイムコメント共有システム。
+LT（ライトニングトーク）大会向けの、リアルタイムのコメント共有と配信の仕組み（v2）。
 
-- **主催者**は固定の `/admin`（パスコード保護）で **LT 大会（イベント）を作成**すると、参加者・モニター用の**ランダム URL（秘匿）**が発行される。
-- **参加者**は表示名を決めるだけ（Cookie 保存）で、演目（題名）ごとの部屋に入りコメントを投稿。
-- 全員のコメントがグループチャットのように**リアルタイム共有**され、新着で**自動スクロール**。
-- **自分のコメントは編集・削除**可能。コメントへ**いいね/笑顔/泣き/びっくり/賞賛**のリアクション、投稿欄の**拍手ボタン（👏888…）**も利用可能。
-- **企画者**は会場の全面モニターに当該部屋のコメントを**自動スクロール表示**（最新が下端）。
-- **発表者**は自端末の**画面共有（スライド等）をオンライン配信**でき、視聴者は**ライブ視聴画面**で閲覧。コメントは配信画面上を**ニコニコ動画風に右から左へ流れる**（重なり回避はあえて行わない）。
-- **会場オペレーター**は**コントロール画面**から演目をワンタップで切替。**固定のステージ URL**（会場モニター用・オンライン視聴用）を開いている全画面が URL 変更・リロードなしでリアルタイムに追従（オフライン・オンライン併用会場向け）。
-- **管理者**は部屋の作成・編集・削除、コメントのモデレーション、NG ワード管理（イベント単位）が可能。
-- 全画面で**ダーク／ライトテーマ**を切替可能。
+- **マルチテナント**: 団体（テナント）ごとに、大会 → トラック（同時に進む会場）→ 演目の順に用意する。ログインの URL は共通で、1 人が複数のテナントに参加できる。
+- **アカウント**: パスワードを使わずに**パスキー**でログインする。保存するのはメールアドレス（連絡先。確認のメールは送らない）とニックネーム程度。**招待制**（テナントの招待リンクから登録し、テナント管理者が承認するか自動で承認）。パスキーを失くしたら、管理者が出す**回復リンク**で戻れる。
+- **ゲスト参加**: アカウントを作らずに、ニックネームだけで 1 つの大会に参加できるリンク（会場の参加 QR にもできる）。
+- **ロール**: サーバ管理者（サーバの CLI で一般のアカウントから昇格）・テナント管理者・大会管理者・発表者・聴講者・ゲスト。
+- **コメント**: 演目ごとにグループチャットのように共有・自動スクロール。自分のコメントの編集・削除、リアクション（いいね・笑顔・泣き・びっくり・賞賛）。会場モニターと配信の上には**ニコニコ動画風に右から左へ流れる**（重なりの回避はあえて行わない）。リアクションが付いたコメントはもう一度流れる。
+- **配信**: 発表者は発表ページから画面共有（WebRTC・LiveKit）。中継サーバは**複数を台帳で管理**し、演目ごとに割り当てる（トラック単位で自動の振り分け）。HDMI の入力（NanoKVM）も入力ソースに選べる。
+- **会場の運営**: 会場コントロール（オンエアの切替・入力ソース・PIP・参加 QR・並び替え・運用メモ・一括プレビュー・Stream Deck）、モデレーター（コメントの確認・非表示・投影・ランキング）、発表者モニター（IoT 液晶）。
+- **デバイス**: キオスク（会場モニターのラズパイ）・NanoKVM・オーバーレイ送出・発表者モニターをテナントの台帳で管理し、入力は大会に括り付け、出力は 1 つの割当先（トラック追従／演目固定）へ。
+- **アプリ化（PWA）**: スマホ・PC のホーム画面に追加できる。つながらないときはオフラインの画面、新しい版は案内を出して切り替える。
+- **運用**: 監査ログ、死活（`/healthz`）、期限切れのデータの自動削除、DB のバックアップ（毎日と大会の開催中は毎時）。
 
-設計の意図・詳細は [`doc/`](doc/) を参照（要件定義 → 基本設計 → 詳細設計）。
-**画面の使い方（スクリーンショット付き・役割別）**は [`doc/usersmanual/`](doc/usersmanual/README.md) を参照。
+文書:
+
+- **仕様（v2）**: [`doc/v2/`](doc/v2/README.md)（要件・構成・認証・権限・DB・API・中継サーバ・デバイス・画面と PWA・移行・実装の計画）
+- **利用マニュアル（v2）**: [`doc/usersmanual/`](doc/usersmanual/README.md)（役割ごとの使い方。v1 の版は [`v1.md`](doc/usersmanual/v1.md)）
+- **セキュリティの点検の記録**: [`doc/03_security/security_audit.md`](doc/03_security/security_audit.md)（§v2）
+- v1 の文書（要件・設計）は [`doc/01_requirements/`](doc/01_requirements/)・[`doc/02_design/`](doc/02_design/) に記録として残す。v1 のコードはタグ `v1-final`。
 
 ## 技術構成
 
-- サーバー: Node.js + Express + Socket.IO（単一プロセス）
-- 永続化: SQLite（Node.js 組み込みの `node:sqlite`、ネイティブビルド不要）
-- フロント: 素の HTML/CSS/JavaScript（ビルド工程なし）
+- サーバ: Node.js（22.12 以上。本番の lt は 26）＋ Express ＋ Socket.IO（単一プロセス）
+- DB: **PostgreSQL 18**（行単位セキュリティでテナントを分ける。アプリの接続は ltcs_app／ltcs_system の 2 系統、表の所有者は ltcs_owner）
+- 認証: パスキー（`@simplewebauthn/server`）。セッションは HttpOnly の Cookie
+- 配信: LiveKit（`livekit-server-sdk`。トークンの署名・Webhook の検証・照合は LT が行う）
+- フロント: 素の HTML/CSS/JavaScript（ビルド工程なし）。PWA（manifest・Service Worker）
+- 発表者モニター（任意）: 画面の合成に `@napi-rs/canvas`（既製のバイナリ。`optionalDependencies`）と同梱のフォント（`assets/fonts/`）
 
-> Node.js **22.5 以上**が必要です（`node:sqlite` を利用）。
+## 本番の配置（lt。/opt 直置き・systemd）
 
-## セットアップ
+手順の全体は [`doc/v2/10_migration_cutover.md`](doc/v2/10_migration_cutover.md) §4（v1 からの切替）。要点:
 
-```bash
-npm install
-cp .env.example .env   # ADMIN_PASSCODE を必ず設定
-npm start
-```
+1. PostgreSQL 18 に 3 つのロールと DB を作る（[`doc/v2/05_database.md`](doc/v2/05_database.md) §5.1）。
+2. `/opt/lt_comment_scroll` に展開して `npm ci --omit=dev`。
+3. `/etc/ltcs.env`（[`deploy/ltcs.env.example`](deploy/ltcs.env.example)。root:ltcs 0640）と `/etc/ltcs-owner.env`（`DATABASE_OWNER_URL`。root だけ）を置く。
+4. CLI のラッパー `deploy/ltcs` を `/usr/local/bin/ltcs` に置き、`sudo ltcs migrate`。
+5. systemd の単位: `ltcs.service`（本体）・`ltcs-purge.timer`（毎日の掃除）・`ltcs-backup.timer`（バックアップ。先にグループ `ltcs-backup` と `/var/backups/ltcs` を作る）。各ファイルの先頭に導入の手順がある。
+6. 最初のサーバ管理者を作る（[`doc/v2/03_accounts_auth.md`](doc/v2/03_accounts_auth.md) §15）:
+   `sudo ltcs tenant create …` → `sudo ltcs media-server add …` → `sudo ltcs invite create …` → 招待リンクから登録 → `sudo ltcs user promote <自分>` → `sudo ltcs tenant add-admin <slug> <自分>`。v1 から移すときは `sudo ltcs migrate-v1 …`（テナントと中継サーバも作られる）。
+7. サーバ管理の画面（`/sys`）で、利用規約・プライバシーポリシー（ひな形を読み込んで書き換える）とサイト名を設定する。
 
-起動後の入口:
+CLI の一覧は `sudo ltcs help`。
 
-| 画面 | URL |
-| --- | --- |
-| 管理（主催者・固定） | `http://localhost:3000/admin` |
-| 参加者（モバイル想定） | `http://localhost:3000/<slug>/` |
-| モニター表示（全画面） | `http://localhost:3000/<slug>/display/<roomId>` |
-| ライブ視聴（画面共有 + 流れるコメント） | `http://localhost:3000/<slug>/live/<roomId>` |
-| 発表者（画面共有の配信元・要配信キー） | `http://localhost:3000/<slug>/present/<roomId>?key=<presenterKey>` |
-| **ステージ・会場モニター（固定 URL・演目切替に追従）** | `http://localhost:3000/<slug>/stage/display` |
-| **ステージ・オンライン視聴（固定 URL・演目切替に追従）** | `http://localhost:3000/<slug>/stage/live` |
-| **会場コントロール（オペレーター用・要コントロールキー）** | `http://localhost:3000/<slug>/control?key=<controlKey>` |
-
-`<slug>` は管理画面で LT 大会（イベント）を作成すると発行されるランダム文字列、`<roomId>` と `<presenterKey>`（配信キー）は部屋作成時、`<controlKey>`（コントロールキー）は大会作成時に発行されます。各 URL は管理画面からコピーできます（発表者 URL・コントロール URL はキー入りのため本人・オペレーターにのみ共有）。
-
-## Docker Compose で起動
+## Docker Compose で起動（手元の確認・別の環境向け）
 
 ```bash
-cp .env.example .env       # ADMIN_PASSCODE を必ず変更
-docker compose up -d --build
+cp .env.example .env          # パスワード（4 つ）とマスターキーを埋める
+docker compose up -d --build  # db（初回にロールと DB を作る）→ migrate（表を作る）→ app
+docker compose exec app node src/cli.js tenant create --slug demo --name Demo
 ```
 
-- ホスト公開ポートは `.env` の `PORT`（既定 `3000`）。例: `http://localhost:3000/admin`。前段のリバースプロキシはこのポートへ転送します。
-- SQLite データは名前付きボリューム `ltcs-data`（コンテナ内 `/app/data`）に**永続化**され、コンテナを作り直しても保持されます。
-- 停止: `docker compose down`（データ保持） ／ データも削除: `docker compose down -v`
-- ログ: `docker compose logs -f` ／ 状態: `docker compose ps`（`healthy` 表示で待受開始）
+- パスキーは HTTPS か `http://localhost` でしか使えない。公開するときは前段で TLS を終端し、`PUBLIC_ORIGIN` をその URL にする。
+- 更新は `docker compose run --rm migrate` のあと `docker compose up -d --build app`。
+- 設定は [`.env.example`](.env.example)、構成は [`compose.yaml`](compose.yaml)。
 
-> コンテナ内の `DB_PATH` は `/app/data/lt_comment.db` に固定されます（`.env` の `DB_PATH` はローカル `npm start` 用）。
+## 前段のリバースプロキシ
 
-## 前段リバースプロキシ（外部）
+TLS の終端は前段のリバースプロキシで行う（このリポジトリには含めない）。
 
-SSL 終端などのリバースプロキシは**別途・前段に用意**する前提です（本スタックには含めません）。プロキシからは app の公開ポート（既定 `3000`）へ転送してください。
-
-- **WebSocket 必須**: コメント投稿は Socket.io（WebSocket）を使うため、前段プロキシは `Upgrade`/`Connection` ヘッダを中継する必要があります（未対応だと投稿が不安定になります）。
-- **レート制限**: IP ではなく `authorId`（端末ごとの Cookie）単位のため、全ユーザーがプロキシ IP に集約されても投稿はブロックされません。
-
-nginx の最小設定例（抜粋）:
+- **WebSocket が必須**（Socket.IO）。`Upgrade`・`Connection` のヘッダを中継する。
+- 前段の数を `TRUST_PROXY` に合わせる（レート制限・監査ログの IP は `X-Forwarded-For` から取る）。
+- LiveKit の Webhook の送り先は `https://<このホスト>/api/livekit/webhook`。
 
 ```nginx
 location / {
-    proxy_pass http://<app_host>:3000;
+    proxy_pass http://127.0.0.1:8080;
     proxy_http_version 1.1;
-    proxy_set_header Host       $host;
-    proxy_set_header X-Real-IP  $remote_addr;
-    proxy_set_header Upgrade    $http_upgrade;     # WebSocket
-    proxy_set_header Connection "upgrade";
+    proxy_set_header Host              $host;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Upgrade           $http_upgrade;     # WebSocket
+    proxy_set_header Connection        "upgrade";
 }
 ```
 
-## 使い方の流れ
+## 開発と試験
 
-1. `/admin` にパスコードでログインする。
-2. **LT 大会（イベント）を作成** → 参加者用のランダム URL（`/<slug>/`）が発行される。
-3. その大会の配下に、LT の題名ごとに**部屋**を作成する。
-4. 参加者に `/<slug>/`（または各部屋の `/<slug>/room/<roomId>`）を共有する。参加者は表示名を決めて入室・投稿。
-5. 企画者はモニター URL（`/<slug>/display/<roomId>`）を会場スクリーンに全画面表示する。
-6. オンライン配信する場合は、発表者に発表者 URL（`/<slug>/present/<roomId>?key=…`）を渡して「画面共有を開始」してもらい、視聴者へライブ視聴 URL（`/<slug>/live/<roomId>`）を共有する。
-7. **オフライン・オンライン併用会場では**、会場スクリーンに `/<slug>/stage/display`、オンライン視聴者へ `/<slug>/stage/live` を配っておき、オペレーターがコントロール URL（`/<slug>/control?key=…`）から演目を切り替える（各画面は URL 変更・リロード不要で追従。部屋ごとの URL を配り直す必要がない）。
-8. 必要に応じて管理画面でコメントの非表示／削除、NG ワード（大会単位）追加を行う。
+```bash
+npm ci
+npm test       # PostgreSQL の initdb・pg_ctl・pg_dump・psql が PATH に要る（使い捨てのクラスタを立てて試す）
+```
 
-> URL の `<slug>` は推測困難なランダム値で、公開面の秘匿に用います。管理面 `/admin` はパスコードで保護されます。
-
-## ライブ配信（画面共有 + ニコニコ風コメント）
-
-- **方式**: 発表者ブラウザが `getDisplayMedia` で画面を取得し、JPEG フレーム（無変化時は間引き）を Socket.IO 経由でサーバーへ送り、サーバーが視聴者へファンアウトします。WebRTC を使わないため **STUN/TURN 等の追加インフラは不要**で、既存の WebSocket 対応リバースプロキシ構成のまま動き、視聴者数が増えても発表者端末の負荷は一定です（スライド向けの設計。動画のようななめらかさは対象外）。
-- **画質**: 管理画面のサイト設定「ライブ配信の画質」で全部屋共通のプリセットを選べます — 低（960px/1fps）・標準（1280px/2fps）・高画質（1920px/3fps）・最高（2560px/5fps）。発表者が次に配信を開始したときから適用されます。高画質ほど帯域を使うため、視聴者数と回線に応じて選択してください（スライドは無変化フレームを間引くため、ページ送り時のみ帯域を消費します）。
-- **配信キー**: 配信開始には部屋ごとの `presenterKey` が必要です（管理画面の「発表者 URL」に含まれます）。視聴はイベント slug を知っていれば可能です。
-- **流れるコメント**: 視聴画面・発表者プレビューでは、コメントが画面上を右から左へ流れます。**コメント同士の重なり回避（レーン制御）は意図的に実装していません**（縦位置は毎回ランダム）。
-- **注意**: `getDisplayMedia` はセキュアコンテキスト必須のため、`localhost` 以外で発表者画面を使うには **前段プロキシでの HTTPS 化が必要**です。途中入室した視聴者にも最新スライドが即時表示されます（サーバーが最新フレームを部屋ごとに保持）。
-
-## ステージとコントロール（オフライン・オンライン併用会場）
-
-- **課題**: モニター表示・ライブ視聴は部屋（演目）ごとの URL のため、演目が変わるたびに会場スクリーンや視聴者側で URL を開き直す運用になる。
-- **解決**: イベントごとに「いま表示する演目」を 1 つ持ち（DB 永続）、**固定のステージ URL** がそれに追従する。切替は**コントロール画面**からワンタップ。
-  - `/<slug>/stage/display` … 会場モニター（コメントスクロール）。切替と同時に題名・コメント履歴が入れ替わる。
-  - `/<slug>/stage/live` … オンライン視聴（画面共有 + 流れるコメント）。切替と同時に配信・コメントも入れ替わる。
-  - `/<slug>/control?key=<controlKey>` … オペレーター用。演目一覧（受付状態・配信中 LIVE 表示付き）から選ぶだけ。「待機画面に戻す」も可能。
-- 切替はリアルタイム（Socket.IO）で、開いている全ステージ画面へ一斉反映。表示中の部屋を削除した場合は自動で待機画面に戻る。
-- コントロールキーは大会作成時に発行され、管理画面からコピーできる。オペレーターは管理パスコード不要（コントロール URL を渡すだけ）。
-
-## 設定
-
-環境変数は [`.env.example`](.env.example) を参照（ポート・管理パスコード・NG ワード方針・レート制限など）。
+- 試験は実際の PostgreSQL・HTTP・Socket.IO で動かす。画面は jsdom の上で実物の画面の JS を動かす（見た目は確かめない）。
+- 一時ファイルの置き場所は `TMPDIR` で変えられる。
 
 ## ディレクトリ
 
 ```
-src/            サーバー（config / db / repositories / services / http / realtime）
-public/         フロント（index=参加者 / display=モニター / admin=管理）
-doc/            設計文書
-data/           SQLite ファイル（git 管理外）
+src/            サーバ（app・server・config・cli、auth 認証・authz 権限・db・domain 業務・http API と画面のルート・
+                media 中継サーバ・realtime Socket.IO・services・lcd 発表者モニターの描画）
+public/         画面（HTML・js・css・icons・sw.js・legal/ 規約のひな形）
+deploy/         本番の配置（systemd の単位・CLI のラッパー・バックアップ・env の例・docker/ の初期化）
+test/           試験（node:test）
+doc/            文書（v2/ が現行の仕様）
+assets/         発表者モニターの画面に使うフォント（Source Han Sans JP Bold・SIL Open Font License 1.1）
+preview-transcoder/  一括プレビューの縮小変換（中継サーバの VM で動かす）
 ```
 
 ## ライセンス
 
-MIT
+MIT（[LICENSE](LICENSE)）。同梱している他者の成果物（livekit-client・Stream Deck 用のライブラリ・QR コードの生成・フォント）のライセンスは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) にあります。

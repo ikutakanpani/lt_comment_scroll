@@ -1,0 +1,19 @@
+{
+  "name": "lt-preview-transcoder",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "LT 一括プレビュー用のプレビュー変換（VM1 で常駐。各ソースを小さく・低フレームレートにして LiveKit へ出し直す）",
+  "main": "index.mjs",
+  "scripts": {
+    "start": "node index.mjs",
+    "selftest": "node selftest.mjs"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@livekit/rtc-node": "1.2.3"
+  },
+  "devDependencies": {
+    "livekit-server-sdk": "^2.13.0"
+  }
+}

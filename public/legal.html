@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0f1419" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <title>LT Comment Scroll</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <main class="app page">
+    <header class="topbar">
+      <a class="btn ghost small" href="/">トップ</a>
+      <strong id="l-title">…</strong>
+    </header>
+    <section class="sect">
+      <p id="l-updated" class="muted hidden"></p>
+      <div id="l-text" class="legal-text"></div>
+    </section>
+  </main>
+  <script type="module" src="/js/legal.js"></script>
+</body>
+</html>

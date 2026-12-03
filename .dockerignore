@@ -5,7 +5,10 @@ data
 .env
 *.log
 doc
+test
 *.md
 Dockerfile
 .dockerignore
 compose.yaml
+preview-transcoder
+public/qr

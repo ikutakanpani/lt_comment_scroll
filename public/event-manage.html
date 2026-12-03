@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0f1419" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <title>大会の管理 — LT Comment Scroll</title>
+  <link rel="stylesheet" href="/css/style.css" />
+  <link rel="stylesheet" href="/css/admin.css" />
+</head>
+<body data-shell>
+  <main class="admin-wrap">
+    <div class="head">
+      <h1 id="em-title">大会の管理</h1>
+    </div>
+    <nav id="em-tabs" class="row tabs"></nav>
+    <p id="em-msg" class="alert hidden" role="alert"></p>
+    <div id="em-stale" class="notice-bar hidden">
+      <span>ほかの画面で変更がありました。</span>
+      <button id="em-reload" class="btn ghost small" type="button">読み直す</button>
+    </div>
+
+    <!-- 大会の情報: 見出しで分けて、変えたら下の帯（保存・元に戻す）。会場 QR も同じ帯で保存する。帯は JS が #em-info-form の最後に足す -->
+    <section id="tab-info">
+      <div id="em-info-form" class="settings-form">
+        <section class="fgroup">
+          <h3 class="fgroup-title">基本</h3>
+          <div class="form-grid two">
+            <label class="field"><span>大会の名前</span><input id="em-ev-title" data-draft="em-ev-title" type="text" maxlength="100" /></label>
+            <label class="field"><span>タイムゾーン（記録用）</span><input id="em-ev-tz" data-draft="em-ev-tz" type="text" maxlength="64" placeholder="Asia/Tokyo" /></label>
+            <label class="field"><span>開始</span><input id="em-ev-starts" data-draft="em-ev-starts" type="datetime-local" /></label>
+            <label class="field"><span>終了</span><input id="em-ev-ends" data-draft="em-ev-ends" type="datetime-local" /></label>
+            <label class="field span2"><span>説明（大会ページに出す）</span><textarea id="em-ev-desc" data-draft="em-ev-desc" rows="3" maxlength="2000"></textarea></label>
+          </div>
+        </section>
+        <section class="fgroup">
+          <h3 class="fgroup-title">コメント</h3>
+          <div class="form-grid two">
+            <div>
+              <label class="field"><span>投稿の注意書き（この大会だけ）</span><textarea id="em-ev-notice" data-draft="em-ev-notice" rows="3" maxlength="2000"></textarea></label>
+              <label class="check"><input id="em-ev-notice-inherit" data-draft="em-ev-notice-inherit" type="checkbox" /><span>テナントの注意書きを使う</span></label>
+            </div>
+            <label class="field"><span>NG 語を含む投稿</span>
+              <select id="em-ev-ng" data-draft="em-ev-ng"><option value="">テナントの設定に従う</option><option value="mask">伏せ字にして出す</option><option value="block">投稿させない</option></select></label>
+          </div>
+        </section>
+        <section class="fgroup">
+          <h3 class="fgroup-title">配信と映像</h3>
+          <div class="form-grid two">
+            <label class="field"><span>配信の画質</span><select id="em-ev-quality" data-draft="em-ev-quality"></select></label>
+            <label class="field"><span>既定の中継サーバ</span><select id="em-ev-server" data-draft="em-ev-server"></select></label>
+            <label class="field span2"><span>一般参加者への映像の公開</span>
+              <select id="em-ev-video" data-draft="em-ev-video"></select>
+              <small class="muted">公開しなくても、運営と会場の機器には映像が出ます。トラックごとにも設定できます</small></label>
+            <label class="field span2"><span>発表者による自分の演目の題名・説明の編集</span>
+              <select id="em-ev-presenter-edit" data-draft="em-ev-presenter-edit"></select>
+              <small class="muted">演目ごとにも設定できます</small></label>
+          </div>
+        </section>
+        <section class="fgroup">
+          <h3 class="fgroup-title">会場</h3>
+          <div class="form-grid two">
+            <label class="field span2"><span>会場の参加 QR のリンク</span>
+              <select id="em-qr" data-draft="em-qr" aria-label="会場の参加 QR のリンク"></select>
+              <small class="muted">会場のコメント表示に出す QR です。リンクはテナント管理で作ります</small></label>
+          </div>
+        </section>
+      </div>
+      <h2 class="list-title">中継サーバ</h2>
+      <p class="muted">同時配信の見込みが目安を超えると、映像が乱れることがあります。</p>
+      <div id="em-servers"></div>
+    </section>
+
+    <!-- トラックと演目: トラックごとに 1 つの枠（頭の行・演目の行・演目を足す欄） -->
+    <section id="tab-programs" class="hidden">
+      <details id="em-tr-new" class="create-box">
+        <summary class="btn ghost">＋ トラックを足す</summary>
+        <div class="create-body">
+          <p class="muted">同時に進む会場の数だけ作ります（最大 8）。</p>
+          <div class="row">
+            <input id="em-tr-name" class="grow" type="text" maxlength="40" placeholder="例 B 会場" aria-label="トラックの名前" />
+            <button id="em-tr-add" class="btn small" type="button">足す</button>
+          </div>
+        </div>
+      </details>
+      <div id="em-tracks"></div>
+    </section>
+
+    <section id="tab-devices" class="hidden">
+      <div id="em-outputs"></div>
+      <div id="em-inputs"></div>
+      <p class="muted">デバイスの登録と括り付けは、テナント管理で行います。</p>
+    </section>
+
+    <section id="tab-ng" class="hidden">
+      <div class="card">
+        <h3>この大会の NG 語</h3>
+        <p class="muted">テナント共通の NG 語に加えて使います。</p>
+        <div id="em-ng"></div>
+        <div class="row">
+          <input id="em-ng-word" class="grow" type="text" maxlength="64" aria-label="NG 語" />
+          <button id="em-ng-add" class="btn small" type="button">追加</button>
+        </div>
+      </div>
+    </section>
+  </main>
+  <script src="/socket.io/socket.io.js"></script>
+  <script type="module" src="/js/shell.js"></script>
+  <script type="module" src="/js/event-manage.js"></script>
+</body>
+</html>

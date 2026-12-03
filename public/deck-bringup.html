@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0f1419" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <title>Stream Deck + XL 起動確認</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; padding: 20px; background: #0b0f14; color: #e8edf2;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif; line-height: 1.5; }
+    h1 { font-size: 20px; margin: 0 0 6px; }
+    .muted { color: #8b98a8; font-size: 13px; }
+    #status { padding: 8px 10px; border-radius: 8px; background: #131a22; margin: 10px 0; }
+    #status.ok { color: #46d39a; } #status.bad { color: #ff6b7e; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
+    button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid #263241;
+      background: #1b2530; color: #e8edf2; cursor: pointer; }
+    button:hover { background: #22303d; }
+    button.primary { background: #1f6feb; border-color: #1f6feb; }
+    label { font-size: 13px; color: #8b98a8; }
+    input[type=range] { width: 180px; }
+    #info { margin: 10px 0; padding: 10px 12px; background: #06090d; border: 1px solid #1b2530;
+      border-radius: 8px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; white-space: pre-wrap; }
+    #log { margin-top: 12px; padding: 12px; background: #06090d; border: 1px solid #1b2530; border-radius: 8px;
+      font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; white-space: pre-wrap;
+      max-height: 44vh; overflow: auto; }
+    #log .ok { color: #46d39a; } #log .bad { color: #ff6b7e; } #log .dim { color: #8b98a8; }
+    code { background: #131a22; padding: 1px 5px; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <h1>Stream Deck + XL 起動確認</h1>
+  <p class="muted">公式 Elgato ライブラリ（自サーバ配信・<code>/sd.js</code>）でデッキを開き、<strong>36キーに番号を描画</strong>し、
+    <strong>キー押下・ダイヤル回転/押下・液晶タッチ</strong>をログします。サーバのデータには触れません。Chrome / Edge で開いてください。</p>
+
+  <div id="status">…</div>
+
+  <div class="row">
+    <button id="connect" class="primary">接続</button>
+    <button id="reconnect">再接続（許可済み）</button>
+    <button id="repaint">全キー再描画</button>
+    <button id="clear">全消し</button>
+    <button id="forget">切断</button>
+    <button id="clearlog">ログを消す</button>
+  </div>
+  <div class="row">
+    <label for="bright">明るさ</label>
+    <input id="bright" type="range" min="0" max="100" value="80" />
+    <span id="brightval" class="muted">80%</span>
+  </div>
+
+  <div id="info">（未接続）</div>
+
+  <p class="muted">つながったら、<strong>キーを押す / ダイヤルを回す・押す / 液晶に触れる</strong>を順に試してください。
+    押したキーは一瞬白く光ります。番号と動きが合っているか、ログを数行そのまま貼ってください。</p>
+
+  <div id="log"></div>
+
+  <script type="module" src="/deck-bringup.js"></script>
+</body>
+</html>

@@ -17,6 +17,8 @@
   --shadow: 0 6px 24px rgba(0, 0, 0, 0.28);
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Kaku Gothic ProN",
     "Hiragino Sans", Meiryo, system-ui, sans-serif;
+  --link: #8fb0ff;          /* 本文のリンク（暗い背景で読める明るさ） */
+  color-scheme: dark;       /* 日付の入力・選択肢・スクロールバーなどブラウザの部品もテーマに合わせる */
 }
 
 /* ライトテーマ（html[data-theme="light"] で全画面共通に切替）*/
@@ -29,6 +31,8 @@
   --text-dim: #5b6588;
   --own: #2b6cff;
   --shadow: 0 6px 24px rgba(20, 30, 60, 0.12);
+  --link: #2f5fd0;          /* 白地で読める濃さ（--accent は白地では薄い） */
+  color-scheme: light;
 }
 
 * { box-sizing: border-box; }
@@ -61,6 +65,8 @@ button {
   font-family: inherit;
   cursor: pointer;
 }
+/* 本文のリンク（ブラウザの既定の青は暗いテーマで読めない）。ボタンの見た目のリンク（a.btn）・カード（a.room-card）は別に決める */
+a { color: var(--link); }
 
 .hidden { display: none !important; }
 
@@ -84,7 +90,11 @@ button {
   position: sticky;
   top: 0;
   z-index: 5;
+  flex-wrap: wrap;          /* 題名が長い・ボタンが多いときはボタンを次の行へ（題名を 1 文字幅に潰さない） */
 }
+.topbar > strong { flex: 1 1 10em; min-width: 0; overflow-wrap: anywhere; }
+.topbar > nav.row { gap: 8px; }
+.topbar .btn { max-width: 100%; white-space: normal; }
 .topbar .back {
   background: transparent;
   border: none;
@@ -134,7 +144,8 @@ button {
 .center-card p { color: var(--text-dim); margin: 0 0 20px; font-size: 14px; line-height: 1.6; }
 .field { display: flex; flex-direction: column; gap: 8px; }
 .field label { font-size: 13px; color: var(--text-dim); }
-input[type="text"], textarea, select {
+input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="url"], input[type="search"],
+input[type="datetime-local"], textarea, select {
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -143,7 +154,7 @@ input[type="text"], textarea, select {
   font-size: 16px;
   width: 100%;
 }
-input[type="text"]:focus, textarea:focus, select:focus {
+input:focus-visible, textarea:focus, select:focus {
   outline: none;
   border-color: var(--accent);
 }
@@ -155,11 +166,16 @@ input[type="text"]:focus, textarea:focus, select:focus {
   font-weight: 700;
   color: #fff;
   background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  white-space: nowrap;      /* 狭いセルでも日本語ラベルを折り返さない */
 }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+a.btn { display: inline-block; text-decoration: none; text-align: center; }   /* リンクをボタンの見た目で出す（v2 の画面） */
 .btn.full { width: 100%; margin-top: 16px; }
 .btn.ghost { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
 .btn.danger { background: var(--danger); }
+/* 現在 ON（表示中・PIP 表示中）を示す状態色。青の主要アクションと区別する */
+.btn.on { background: var(--ok); color: #06281c; }
+.btn.on:disabled { opacity: 1; cursor: default; }
 .btn.small { padding: 6px 12px; font-size: 13px; }
 
 /* 部屋一覧 */
@@ -181,6 +197,13 @@ input[type="text"]:focus, textarea:focus, select:focus {
   transition: transform 0.08s ease, border-color 0.12s ease;
 }
 .room-card:hover { border-color: var(--accent); transform: translateY(-1px); }
+/* カード全体がリンク（ポータルのテナント・ホームの大会）: 文字はリンクの色・下線にしない。題名と補足の間をあける */
+a.room-card { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; color: var(--text); text-decoration: none; }
+a.room-card .muted, a.room-card .pill { color: var(--text-dim); }
+/* 中身を縦に積むカード（大会ページのトラック・ホームの「あなたの発表」）: 題名・状態・ボタン・一覧の間をあける */
+.room-card.stack { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.room-card.stack > .rc-head { margin-bottom: 0; flex-wrap: wrap; }
+.room-card.stack > ul { align-self: stretch; }
 .room-card .rc-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .room-card .rc-title { font-weight: 700; font-size: 16px; flex: 1; }
 .room-card .rc-desc { color: var(--text-dim); font-size: 14px; line-height: 1.5; }
@@ -226,7 +249,7 @@ input[type="text"]:focus, textarea:focus, select:focus {
   align-items: center;
   gap: 4px;
 }
-.react-btn.active { background: rgba(91, 140, 255, 0.18); color: var(--accent); border-color: var(--accent); }
+.react-btn.active, .react-btn.on { background: rgba(91, 140, 255, 0.18); color: var(--accent); border-color: var(--accent); }
 .act-btn:hover, .react-btn:hover { color: var(--text); }
 
 .composer {
@@ -259,6 +282,8 @@ input[type="text"]:focus, textarea:focus, select:focus {
 .composer .clap:active { transform: scale(0.94); }
 .composer.disabled { opacity: 0.6; }
 
+/* 視聴（watch.html）: 「新しいコメント ↓」を投稿欄の上に重ねる */
+.app.watch { position: relative; }
 .jump-latest {
   position: absolute;
   left: 50%;
@@ -291,6 +316,28 @@ input[type="text"]:focus, textarea:focus, select:focus {
   box-shadow: var(--shadow);
 }
 
+/* 演目切替の確認バナー（自動切替 OFF 時）*/
+.switch-prompt {
+  position: fixed;
+  left: 50%;
+  bottom: 96px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 24px);
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--accent);
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  font-size: 14px;
+  font-weight: 700;
+  z-index: 40;
+  box-shadow: var(--shadow);
+}
+.switch-prompt span { flex: 1; min-width: 0; }
+
 /* ===== モニター表示画面 ===== */
 .display-root {
   height: 100dvh;
@@ -306,6 +353,15 @@ input[type="text"]:focus, textarea:focus, select:focus {
   border-bottom: 1px solid var(--border);
 }
 .display-head .dt { font-weight: 800; font-size: clamp(20px, 3vw, 34px); flex: 1; }
+/* 発表ページ: 「← 発表の一覧」・題名・会場の状態・配信の状態。狭い画面では折り返す */
+.present-head { flex-wrap: wrap; }
+.present-head .dt { min-width: 12em; overflow-wrap: anywhere; }
+/* 発表ページ: 題名・説明の編集（04 §4.6） */
+.present-edit { padding: 8px 24px; border-bottom: 1px solid var(--border); }
+.present-edit-form { display: grid; gap: 8px; max-width: 720px; margin-top: 8px; }
+.present-edit-form textarea { resize: vertical; }
+.present-edit #p-edit-msg { margin: 6px 0 0; }
+@media (max-width: 640px) { .present-edit { padding: 8px 14px; } }
 .gear {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -331,9 +387,14 @@ input[type="text"]:focus, textarea:focus, select:focus {
   color: var(--accent);
   font-size: var(--d-font, 40px);
   white-space: nowrap;
-  flex-shrink: 0;
+  /* 長いニックネーム（32 文字まで）は幅の 4 割で切って「…」（本文が 1 文字幅に潰れないように） */
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.d-body { font-size: var(--d-font, 40px); line-height: 1.35; word-break: break-word; white-space: pre-wrap; }
+.d-body { flex: 1 1 auto; min-width: 0; font-size: var(--d-font, 40px); line-height: 1.35; word-break: break-word; overflow-wrap: anywhere; white-space: pre-wrap; }
 .d-reacts { display: inline-flex; gap: 14px; flex-shrink: 0; align-items: baseline; }
 .d-react { font-size: calc(var(--d-font, 40px) * 0.6); color: var(--ok); flex-shrink: 0; }
 
@@ -356,6 +417,31 @@ input[type="text"]:focus, textarea:focus, select:focus {
 .panel .val { float: right; color: var(--text); }
 
 /* ===== 管理画面 ===== */
+/* v2（/sys・/t/{tenant}/admin・…/manage）: 見出しの行・タブ・カード・入力の並び・1 回だけの表示（admin-kit.js） */
+.admin-wrap .head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.admin-wrap .head h1 { margin: 0; flex: 1; min-width: 0; }
+.admin-wrap .alert, .admin-wrap .notice-bar { margin: 10px 0; }
+.admin-wrap input, .admin-wrap select, .admin-wrap textarea { font-size: 15px; padding: 9px 11px; }
+.admin-wrap .field { margin-bottom: 10px; gap: 4px; }
+.admin-wrap .field > span { font-size: 13px; color: var(--text-dim); }
+.tabs { margin: 16px 0 6px; gap: 6px; }
+/* 選んでいるタブ。.btn.on（緑の地＝表示中）を打ち消す（緑の地に青い字で読めなかった） */
+.btn.tab.on { background: var(--surface); border-color: var(--accent); color: var(--accent); }
+.table-wrap { overflow-x: auto; }
+/* 列の多い表は、スマホでは押しつぶさず横に送る（見出しも折り返さない） */
+.table-wrap > table.wide { min-width: 640px; }
+th { white-space: nowrap; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+.check { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; margin-right: 12px; }
+.check input { width: auto; }
+.card h3 { margin: 0 0 8px; font-size: 16px; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.card > .row + .row, .card > .row + .muted, .card > .muted + .row { margin-top: 8px; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 14px; }
+/* 選択肢の文言が長い欄は、広い画面では 2 列分の幅にする（狭い画面は 1 列のまま） */
+@media (min-width: 700px) { .form-grid > .span2 { grid-column: span 2; } }
+.secret { border-color: var(--accent); }
+.secret-item { margin: 8px 0; }
+.warn-text { color: var(--danger); font-size: 13px; }
 .admin-wrap { max-width: 1000px; margin: 0 auto; padding: 24px 16px 60px; }
 .admin-wrap h1 { font-size: 22px; }
 .admin-wrap h2 { font-size: 17px; margin-top: 32px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
@@ -373,12 +459,189 @@ th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--bor
 th { color: var(--text-dim); font-weight: 600; }
 .muted { color: var(--text-dim); font-size: 13px; }
 .linkish { color: var(--accent); cursor: pointer; word-break: break-all; }
+/* 会場コントロールの演目の表: ソースのプルダウンが「画面共」で切れないように */
+#c-rooms select { min-width: 9em; }
+/* 長い文言のボタン（「名前（メール）を指名」など）は折り返してよい */
+.btn.wrap { white-space: normal; overflow-wrap: anywhere; text-align: left; max-width: 100%; }
+/* URL・キー・メールアドレスなど、区切りの無い長い文字列も枠の中で折り返す */
+.mono { overflow-wrap: anywhere; }
+.email { display: inline-flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+/* 枠の中の文言の長いボタン（ログインのカード・帯・アカウント設定）: 狭い画面では折り返す（表のセルの中は折り返さないまま） */
+.center-card .btn, .sect .btn, .notice-bar .btn { max-width: 100%; white-space: normal; }
+/* リンクの見た目のボタン（ログインの「パスキーを失くした」・自分のコメントの「編集」「削除」）。ボタンの既定の枠と地を消す */
+button.linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--link); text-decoration: underline; }
+.msg .row2 button.linkish { font-size: 13px; }
+/* 規約への同意の欄（チェックボックスと文言を同じ行に。文言が長くても箱の横で折り返す） */
+.consent { display: flex; align-items: flex-start; gap: 8px; margin: 4px 0 14px; font-size: 14px; line-height: 1.6; }
+.consent input { flex: none; width: 18px; height: 18px; margin: 3px 0 0; }
+/* ログイン・招待・ゲスト参加のカードの中身の間隔 */
+#a-body > * + * { margin-top: 12px; }
 .tag { display: inline-flex; gap: 6px; align-items: center; background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 4px 6px 4px 12px; font-size: 13px; margin: 0 6px 6px 0; }
 .tag button { background: transparent; border: none; color: var(--text-dim); font-size: 15px; }
 .tag button:hover { color: var(--danger); }
-.pill { font-size: 12px; padding: 2px 8px; border-radius: 999px; }
+.tag .kiosk-mode { font-size: 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text); padding: 2px 6px; }
+.pill { display: inline-block; white-space: nowrap; font-size: 12px; padding: 2px 8px; border-radius: 999px; }
 .pill.visible { background: rgba(70,211,154,0.16); color: var(--ok); }
-.pill.hidden { background: rgba(255,91,122,0.16); color: var(--danger); }
+/* 否定側の状態（終了・オフライン・非表示・切断）。以前は class 名を "hidden" としていたが、
+   共通の .hidden{display:none !important} と衝突してラベルごと表示されなかったため off に
+   統一した。状態を表す class に "hidden" を使わないこと。 */
+.pill.off { background: rgba(255,91,122,0.16); color: var(--danger); }
+
+/* 発表者モニター（IoT 液晶）の状態（管理画面の台帳の「端末ごとの設定」列）。
+   ok=送れている / warn=対応が要る / idle=そのほか（確認中・オフライン・括り付けなし） */
+.lcd-status { margin-top: 4px; font-size: 13px; color: var(--text-dim); }
+.lcd-status.ok { color: var(--ok); }
+.lcd-status.warn { color: var(--danger); }
+
+/* 一括プレビュー（multiview.html） */
+.mv-body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); }
+.mv-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; padding: 10px 16px; border-bottom: 1px solid var(--border); }
+.mv-head h1 { font-size: 18px; margin: 0; }
+.mv-status { font-size: 13px; color: var(--text-dim); }
+.mv-status.ok { color: var(--ok); }
+.mv-status.bad { color: var(--danger); }
+.mv-note { font-size: 12px; color: var(--text-dim); margin-left: auto; }
+.mv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; padding: 12px 16px 24px; }
+.mv-tile { border: 3px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--surface); color: var(--text); }
+.mv-tile.active { border-color: #ff2d2d; box-shadow: 0 0 0 2px rgba(255, 45, 45, .35); }   /* 投影中の演目 */
+.mv-video { position: relative; aspect-ratio: 16 / 9; background: #000; }
+.mv-video video, .mv-video img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.mv-wait { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #8b98a8; font-size: 14px; }
+.mv-checker { background: repeating-conic-gradient(#1b222b 0% 25%, #131a22 0% 50%) 0 0 / 24px 24px; }
+.mv-meta { padding: 8px 10px 10px; }
+.mv-title { font-weight: 700; font-size: 14px; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mv-sub { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin-top: 3px; font-size: 12px; color: var(--text-dim); }
+.mv-badge.on { color: #ff6b7e; font-weight: 700; }
+:root[data-theme="light"] .mv-badge.on { color: #c8102e; }
+.mv-onair { color: #fff; background: #d0021b; border-radius: 4px; padding: 0 6px; font-weight: 700; }
+.mv-memo { margin-top: 4px; font-size: 12px; color: #ffd98a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mv-uses { margin-top: 4px; font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-theme="light"] .mv-memo { color: #8a5a00; }
+
+/* 会場コントロール: 並び替え（▲▼）と運用メモ */
+.order-cell { white-space: nowrap; width: 1%; }
+.order-cell .btn { display: block; padding: 2px 9px; margin: 2px 0; line-height: 1.2; }
+.memo-input {
+  display: block; width: 100%; min-width: 200px; margin-top: 6px; padding: 4px 8px;
+  font: inherit; font-size: 13px; color: inherit; background: transparent;
+  border: 1px solid var(--border); border-radius: 6px;
+}
+.memo-input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* 空の行の「＋ メモ」（押すと入力欄を出す。行の高さを取らないように小さな文字だけ） */
+.memo-add {
+  display: inline-block; margin-top: 2px; padding: 2px 0; border: 0; background: none;
+  font: inherit; font-size: 12px; color: var(--text-dim); cursor: pointer;
+}
+.memo-add:hover, .memo-add:focus-visible { color: var(--accent); text-decoration: underline; }
+
+
+/* ===== モデレーター画面（moderation.html / 詳細設計 9.3a）=====
+   操作中に一覧の位置がずれて別の行を押してしまわないよう、後から出入りする通知類は
+   「常に領域を確保する」（.mod-note / .mod-proj）か「重ねて表示する」（.mod-msg・.mod-pending は件数の場所に重ねる）。 */
+.mod-wrap { max-width: 1100px; }
+.mod-msg {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 50;
+  max-width: calc(100vw - 32px);
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: var(--ok);
+  color: #06281c;
+  font-size: 14px;
+  font-weight: 700;
+  box-shadow: var(--shadow);
+}
+.mod-msg.error { background: var(--danger); color: #fff; }
+.mod-note {
+  min-height: 34px;
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-dim);
+}
+.mod-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; margin-top: 14px; }
+.mod-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-dim); }
+.mod-field select,
+.mod-field input[type="text"] { width: auto; min-width: 150px; padding: 8px 10px; font-size: 14px; }
+.mod-field.mod-grow { flex: 1; min-width: 200px; }
+.mod-field.mod-grow input[type="text"] { width: 100%; }
+.mod-proj {
+  box-sizing: border-box;
+  min-height: 46px;
+  margin-top: 14px;
+  padding: 6px 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 14px;
+}
+.mod-proj.on { border-style: solid; border-color: var(--accent); background: rgba(91, 140, 255, 0.08); }
+.mod-proj-label { flex: none; font-weight: 700; white-space: nowrap; }
+.mod-proj-text,
+.mod-proj > .muted { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mod-proj .btn { flex: none; }
+/* 見出しの行の、件数と保留中の知らせ（同じ場所に重ねる。幅は中身によらないので、出入りで行が折り返さない） */
+.mod-head-info { flex: 1 1 150px; min-width: 0; display: grid; align-items: center; }
+.mod-head-info > * { grid-area: 1 / 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mod-pending {
+  justify-self: start;
+  max-width: 100%;
+  padding: 3px 10px;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: rgba(91, 140, 255, 0.12);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  visibility: hidden;            /* 出ていないときも場所は取る（行の高さを変えない） */
+}
+.mod-pending.show { visibility: visible; }
+.mod-pending.show + #mod-count { visibility: hidden; }
+.mod-row {
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.mod-row.pinned { border-color: var(--accent); box-shadow: inset 4px 0 0 var(--accent); }
+.mod-row.off { background: var(--surface-2); }
+.mod-row.off .mod-body { color: var(--text-dim); }
+.mod-row.gone { opacity: 0.45; }
+.mod-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 4px; }
+.mod-name { font-weight: 700; }
+.mod-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(91, 140, 255, 0.14);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.mod-reacts { margin-left: auto; display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.mod-react {
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  font-size: 13px;
+  white-space: nowrap;
+}
+.mod-row.off .mod-react { background: var(--surface); }
+.mod-react.total { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+.mod-body { margin-bottom: 8px; font-size: 15px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+.mod-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 
 /* ===== 投稿者向け注意事項 ===== */
 .notice {
@@ -393,7 +656,51 @@ th { color: var(--text-dim); font-weight: 600; }
   word-break: break-word;
 }
 .center-card .notice { text-align: left; margin-bottom: 4px; }
-.notice-bar { margin: 12px 16px 0; }   /* 部屋一覧上部のバナー配置 */
+/* 画面の上の帯（案内・2 つ目のパスキーの促し・ゲスト・オンエアの切替）。中にボタンを並べられる */
+.notice-bar {
+  margin: 12px 16px 0; padding: 10px 14px; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center;
+  background: var(--surface-2); border: 1px solid var(--border); border-left: 4px solid var(--accent);
+  border-radius: var(--radius-sm); font-size: 14px; line-height: 1.5;
+}
+
+/* PWA: 新しい版の案内（js/pwa.js）。画面の下に重ねて出す */
+.pwa-update {
+  position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 50;
+  display: flex; gap: 12px; align-items: center; max-width: calc(100% - 32px);
+  padding: 10px 14px; background: var(--surface); color: var(--text);
+  border: 1px solid var(--accent); border-radius: var(--radius-sm); box-shadow: var(--shadow); font-size: 14px;
+}
+.pwa-update.top { top: 72px; bottom: auto; }   /* 投稿欄のある画面（視聴）は上に出す */
+.center-card img { display: block; margin: 0 auto 12px; border-radius: 14px; }
+
+/* ===== v2 の画面の区切りと知らせ（ポータル・ホーム・大会・アカウント・管理）=====
+   .panel（表示の調整。右上に浮かぶ）とは別。.app は高さが画面に固定（視聴はコメント欄の中で流す）なので、
+   区切りの多い画面は .app.page で高さを中身に合わせ、ページごと縦に流す。 */
+.app.page { height: auto; min-height: 100dvh; padding-bottom: 32px; }
+.sect {
+  margin: 12px 16px 0; padding: 14px 16px; background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--radius);
+}
+.sect h1, .sect h2 { font-size: 16px; margin: 0 0 10px; }
+.sect .rooms { padding: 0; overflow: visible; }
+.sect .field { margin-bottom: 12px; }
+.sect .feed { padding: 0; overflow: visible; }
+.sect ul.feed { list-style: none; margin: 0 0 10px; }
+.pre { white-space: pre-wrap; overflow-wrap: anywhere; }   /* 改行をそのまま出す（大会の説明など） */
+.alert {
+  margin: 10px 16px 0; padding: 10px 12px; border-radius: var(--radius-sm); font-size: 14px; line-height: 1.5;
+  background: rgba(70, 211, 154, 0.12); color: var(--ok); white-space: pre-wrap;
+}
+.alert.bad { background: rgba(255, 91, 122, 0.12); color: var(--danger); }
+/* 操作の結果の知らせ（管理画面・アカウント設定。common.js の toaster）: 画面の下に重ねる。押すと消える */
+.alert.toast {
+  position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 55;
+  width: max-content; max-width: min(640px, calc(100vw - 32px)); margin: 0;
+  background: var(--surface); border: 1px solid var(--ok); box-shadow: var(--shadow); cursor: pointer;
+}
+.alert.toast.bad { background: var(--surface); border-color: var(--danger); }
+/* 利用規約・プライバシーポリシー（サーバの設定の文面をそのまま。改行を保つ） */
+.legal-text { white-space: pre-wrap; word-break: break-word; line-height: 1.8; font-size: 15px; }
 
 /* ===== ライブ配信（視聴 /live・発表者 /present）===== */
 .live-root {
@@ -443,6 +750,21 @@ th { color: var(--text-dim); font-weight: 600; }
   background: rgba(0, 0, 0, 0.55);
 }
 
+/* トラック視聴: 流れるコメントの ON/OFF（映像の右下。09 §2.8） */
+.dm-toggle {
+  position: absolute; right: 8px; bottom: 8px; z-index: 5; pointer-events: auto;
+  background: rgba(0, 0, 0, 0.55); color: #fff; border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 999px;
+  padding: 3px 10px; font-size: 15px; line-height: 1.4;
+}
+.dm-toggle[aria-pressed="false"] { opacity: 0.55; text-decoration: line-through; }
+/* 演目の説明（視聴・演目ページ。3 行で畳み、押すと開く） */
+.w-desc {
+  margin: 8px 16px 0; color: var(--text-dim); font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer;
+}
+.w-desc.open { display: block; -webkit-line-clamp: unset; }
+/* 演目が切り替わった知らせ（自動切替）の押しやすさ */
+#w-switched .btn { flex: none; }
 /* ニコニコ風コメントの重畳レイヤー（重なり回避はしない・danmaku.js 参照） */
 .dm-layer {
   position: absolute;
@@ -451,18 +773,335 @@ th { color: var(--text-dim); font-weight: 600; }
   overflow: hidden;
   pointer-events: none;
 }
+/* 外部 PIP オーバーレイ（映像の上・コメントの下に重ねる透過 WebP） */
+.overlay-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 1;            /* 映像(0) < オーバーレイ(1) < 待機(2) < コメント(3) */
+  pointer-events: none;
+}
+.overlay-frame {
+  position: absolute;    /* JS が 16:9 のレターボックス枠に合わせて px 配置する */
+}
+.overlay-img {
+  position: absolute;    /* frame 内の百分率で配置（left/top/width/height は JS 設定）*/
+  object-fit: contain;   /* 枠内で画像の縦横比を保つ */
+}
+/* コントロール画面: オーバーレイ位置のミニプレビュー（16:9 枠に矩形を図示）と入力欄 */
+/* 実画面プレビュー（16:9 枠にオーバーレイ画像を実表示し、ドラッグで配置調整）*/
+.overlay-preview {
+  position: relative;
+  width: min(100%, 520px);
+  aspect-ratio: 16 / 9;
+  margin-top: 12px;
+  background:
+    repeating-conic-gradient(#1b2036 0% 25%, #222a45 0% 50%) 50% / 24px 24px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  touch-action: none; /* ポインタ操作でスクロールさせない */
+  user-select: none;
+  -webkit-user-select: none;
+}
+:root[data-theme="light"] .overlay-preview {
+  background: repeating-conic-gradient(#e7ebf5 0% 25%, #f3f5fb 0% 50%) 50% / 24px 24px;
+}
+.overlay-phint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-dim);
+  font-size: 13px;
+  pointer-events: none;
+}
+.overlay-pbox {
+  position: absolute;
+  box-sizing: border-box;
+  cursor: move;
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+.overlay-pbox.dragging { outline-color: var(--accent-2); }
+.overlay-pimg {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+.o-handle {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  background: #fff;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+.o-handle-nw { top: -7px; left: -7px; cursor: nwse-resize; }
+.o-handle-ne { top: -7px; right: -7px; cursor: nesw-resize; }
+.o-handle-sw { bottom: -7px; left: -7px; cursor: nesw-resize; }
+.o-handle-se { bottom: -7px; right: -7px; cursor: nwse-resize; }
+.o-field {
+  display: flex;
+  flex-direction: column;
+  font-size: 12px;
+  gap: 2px;
+}
+.o-field input {
+  width: 72px;
+}
+/* コントロール画面: 現在オーバーレイしている画像のサムネイル（透過を市松で可視化）*/
+.overlay-thumb {
+  position: relative;
+  width: 128px;
+  height: 72px;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: repeating-conic-gradient(#1b2036 0% 25%, #222a45 0% 50%) 50% / 16px 16px;
+}
+:root[data-theme="light"] .overlay-thumb {
+  background: repeating-conic-gradient(#e7ebf5 0% 25%, #f3f5fb 0% 50%) 50% / 16px 16px;
+}
+.overlay-thumb img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.overlay-thumb .muted { font-size: 12px; }
+
+/* オーバーレイ配置ポップアップ: 実映像の上に重ねる編集レイヤと操作バー */
+.overlay-edit-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 4;             /* 映像/待機より前面で編集する */
+  pointer-events: none;   /* 枠外はクリック透過・フレームだけ操作可 */
+}
+.overlay-edit-frame {
+  position: absolute;     /* JS が 16:9 のレターボックス枠に合わせて px 配置する */
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.overlay-edit-bar {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+.overlay-edit-bar .grow { flex: 1; }
+.overlay-edit-bar #oe-status { align-self: center; }
 .dm-item {
   position: absolute;
   left: 0;
   top: 0;
   white-space: nowrap;
-  font-size: clamp(20px, 3.2vw, 40px);
+  /* --dm-scale（既定 1）は出力端末ごとの文字サイズ倍率。kiosk が ?dm= で渡し、
+     コントロール画面からリアルタイムに変更できる（4K 出力で小さく見える対策）。 */
+  font-size: calc(clamp(20px, 3.2vw, 40px) * var(--dm-scale, 1));
   font-weight: 800;
   color: #fff;
   text-shadow: 0 0 4px rgba(0, 0, 0, 0.9), 0 2px 4px rgba(0, 0, 0, 0.7);
   will-change: transform;
   transform: translateX(120vw);   /* animate 開始前に画面外へ退避（左端でのちらつき防止） */
 }
+
+/* リアクション付与・モデレーター操作で「もう一度流す」コメントの強調（詳細設計 9.2a）。
+   変えるのは見た目だけで、縦位置は通常のコメントと同じ純粋ランダム（danmaku.js）。
+   出力端末（ラズパイ）の合成負荷を増やさないよう、追加のアニメーションやぼかしは使わない。 */
+.dm-item.dm-reflow {
+  font-size: calc(clamp(20px, 3.2vw, 40px) * var(--dm-scale, 1) * 1.1);
+  padding: 0.12em 0.7em 0.12em 0.3em;
+  border: 0.07em solid #ffd54a;
+  border-radius: 999px;
+  background: rgba(12, 16, 34, 0.8);
+}
+.dm-item.dm-pick { border-color: #6ec3ff; }   /* モデレーターが流したもの（📌 付き） */
+/* 本文の前に置くバッジ（リアクションの絵文字 + 件数 / 📌） */
+.dm-badge {
+  display: inline-block;
+  margin-right: 0.4em;
+  padding: 0 0.45em;
+  border-radius: 999px;
+  background: #ffd54a;
+  color: #231a00;
+  text-shadow: none;
+}
+.dm-item.dm-pick .dm-badge { background: #6ec3ff; color: #04202e; }
+
+/* ===== 投影（モデレーター画面からの固定表示・一覧。projection.js / 詳細設計 8.9）=====
+   流れるコメントとは別の固定位置の表示要素。寸法は JS が設定する --proj-u（領域の高さの 1%）
+   と --proj-list-font を基準にするため、4K・等倍表示でも画面に対する比率が保たれる。 */
+.proj-layer { pointer-events: none; }
+/* 会場モニター: 映像(0) < PIP(1) < 待機(2) < 流れるコメント(3) < 投影(4) */
+.live-stage > .proj-layer { position: absolute; inset: 0; z-index: 4; }
+
+/* 固定表示（コメント 1 件のカード） */
+.proj-pin {
+  --proj-font: calc(var(--proj-u, 8px) * 4);
+  box-sizing: border-box;
+  background: rgba(12, 16, 34, 0.9);
+  color: #fff;
+  border: calc(var(--proj-font) * 0.07) solid #ffd54a;
+  border-radius: calc(var(--proj-font) * 0.5);
+  padding: calc(var(--proj-font) * 0.35) calc(var(--proj-font) * 0.6);
+}
+.live-stage .proj-pin { position: absolute; left: 6%; right: 6%; bottom: 5%; }
+.proj-head {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  font-size: calc(var(--proj-font) * 0.6);
+  font-weight: 800;
+  line-height: 1.3;
+  color: #ffd54a;
+}
+.proj-pin .proj-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.proj-pin .proj-body {
+  margin-top: 0.15em;
+  font-size: var(--proj-font);
+  font-weight: 800;
+  line-height: 1.3;
+  white-space: pre-wrap;
+  word-break: break-word;
+  display: -webkit-box;          /* 長文は 4 行で切る */
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+.proj-reacts { display: flex; flex-wrap: wrap; gap: 0.5em; }
+.proj-pin .proj-reacts { margin-top: 0.4em; font-size: calc(var(--proj-font) * 0.72); font-weight: 800; }
+.proj-react {
+  padding: 0 0.55em;
+  border-radius: 999px;
+  background: rgba(255, 213, 74, 0.18);
+  color: #ffd54a;
+  white-space: nowrap;
+}
+
+/* 一覧（ランキング）。領域のほぼ全面に重ねるパネル */
+.proj-list {
+  position: absolute;
+  inset: 4% 5%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  padding: 0.9em 1.2em;
+  font-size: var(--proj-list-font, 32px);
+  background: rgba(12, 16, 34, 0.93);
+  color: #fff;
+  border: 0.06em solid #ffd54a;
+  border-radius: 0.6em;
+  overflow: hidden;
+}
+.proj-list-title {
+  flex: none;
+  margin-bottom: 0.4em;
+  font-size: 1.1em;
+  font-weight: 800;
+  line-height: 1.3;
+  color: #ffd54a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.proj-items {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+}
+.proj-item {
+  display: flex;
+  align-items: center;
+  gap: 0.7em;
+  padding: 0.25em 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+}
+.proj-rank {
+  flex: none;
+  width: 1.7em;
+  height: 1.7em;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.9em;
+  font-weight: 800;
+  background: #ffd54a;
+  color: #231a00;
+}
+.proj-item .proj-body {
+  flex: 1;
+  min-width: 0;
+  font-weight: 700;
+  line-height: 1.3;
+  word-break: break-word;
+  display: -webkit-box;          /* 「表示名：本文」を 2 行で切る */
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.proj-item .proj-name { font-weight: 800; color: #b9c4ee; }
+.proj-item .proj-reacts { flex: none; flex-wrap: nowrap; font-size: 0.85em; font-weight: 800; }
+
+/* モニター表示（コメントスクロール）: 固定表示はフィードの上にドック（フィードを覆わない）。
+   一覧は .display-stage を基準に全面へ重ねる。配色は画面のテーマに合わせる。 */
+.display-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.display-stage > .proj-layer { flex: none; }
+.display-stage .proj-pin {
+  --proj-font: var(--d-font, 40px);
+  margin: 16px 40px 0;
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--accent);
+}
+.display-stage .proj-head { color: var(--accent); }
+.display-stage .proj-pin .proj-react { background: rgba(70, 211, 154, 0.16); color: var(--ok); }
+
+/* 参加用 QR コード（public/qr/<slug>.svg がある大会だけ display.js が挿入する。詳細設計 9.2）。
+   フィード領域の右上に常時表示する固定位置の要素で、流れるコメントはこれを避けない
+   （上へ流れた古いコメントの右端に重なる）。固定表示・一覧（投影）は重ならない幅にする。 */
+.display-stage {
+  --qr-size: min(40vh, 32vw);   /* 白い枠を含む 1 辺。大きさを変えるときはここ */
+  --qr-gap: 20px;               /* ヘッダ下端・画面右端からの距離 */
+}
+.display-qr {
+  position: absolute;
+  top: var(--qr-gap);
+  right: var(--qr-gap);
+  z-index: 5;                   /* フィード・投影より前面、表示調整パネル(20)より背面 */
+  box-sizing: border-box;
+  width: var(--qr-size);
+  height: var(--qr-size);
+  padding: calc(var(--qr-size) * 0.02);
+  background: #fff;             /* テーマによらず白地（読み取りのため） */
+  border: 1px solid var(--border);
+  border-radius: calc(var(--qr-size) * 0.05);
+  box-shadow: var(--shadow);
+  pointer-events: none;
+  image-rendering: pixelated;   /* canvas の QR を拡大しても四角を鮮明に保つ */
+}
+.display-stage.has-qr .proj-pin { margin-right: calc(var(--qr-size) + var(--qr-gap) * 2); }
+.display-stage.has-qr .proj-list { right: calc(var(--qr-size) + var(--qr-gap) * 2); }
 
 /* 視聴画面の投稿バー（表示名 + コメント） */
 .live-composer input[type="text"] {
@@ -481,8 +1120,74 @@ th { color: var(--text-dim); font-weight: 600; }
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
-.present-bar input { flex: 1; min-width: 220px; }
-.present-bar .muted { flex-basis: 100%; }
+.present-bar input[type="text"] { flex: 1; min-width: 220px; }
+/* 開始/停止ボタンとモード切替トグルは横並びでまとめる（端に広がらないよう幅は内容ぶん）*/
+.present-bar .switch { flex: 0 0 auto; }
+.present-bar .muted { flex-basis: 100%; }   /* ステータス文は次の行にまわす */
+
+/* ===== トグルスイッチ（互換モード切替など）===== */
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* 素の checkbox は隠す（キーボード操作のためアクセシブルに残す）*/
+.switch input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+  margin: 0;
+}
+.switch-track {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+.switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 0.18s ease, background 0.18s ease;
+}
+.switch input:checked + .switch-track {
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  border-color: transparent;
+}
+.switch input:checked + .switch-track .switch-thumb {
+  transform: translateX(18px);
+  background: #fff;
+}
+.switch input:focus-visible + .switch-track {
+  box-shadow: 0 0 0 3px rgba(91, 140, 255, 0.35);
+}
+.switch-label {
+  display: inline-flex;
+  flex-direction: column;
+  line-height: 1.2;
+  font-size: 13px;
+  color: var(--text);
+}
+.switch-sub {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+/* 非対応環境では無効表示 */
+.switch input:disabled + .switch-track { opacity: 0.45; }
+.switch:has(input:disabled) { cursor: not-allowed; opacity: 0.7; }
 
 /* ===== レスポンシブ（スマートフォン）===== */
 @media (max-width: 600px) {
@@ -498,6 +1203,7 @@ th { color: var(--text-dim); font-weight: 600; }
 
   .display-head { padding: 10px 14px; gap: 8px; }
   .display-feed { padding: 16px 16px 28px; }
+  .display-stage .proj-pin { margin: 12px 16px 0; }
   /* 表示調整パネルは画面下部のシートとして全幅表示（右上固定だと小画面でははみ出すため）*/
   .panel { top: auto; right: 0; bottom: 0; left: 0; width: auto; border-radius: var(--radius) var(--radius) 0 0; }
 
@@ -511,3 +1217,200 @@ th { color: var(--text-dim); font-weight: 600; }
   table { font-size: 13px; }
   th, td { padding: 8px 6px; }
 }
+
+/* ===== 共通の枠（09 §3.1。shell.js）: スマホ（900px 未満）は下のタブ、PC は左のメニュー =====
+   body.sh-on は枠を差し込んだ画面。data-shell-task は作業の画面（スマホではタブを隠す）。sh-collapsed は PC でメニューを畳んだ。
+   data-shell-window は別のウィンドウの道具の画面（会場コントロール。PC では shell.js が枠を出さない） */
+.sh-side, .sh-open, .sh-tabs { display: none; }
+.sh-icon { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.sh-side {
+  position: fixed; top: 0; left: 0; bottom: 0; width: 240px; z-index: 30; flex-direction: column;
+  background: var(--surface); border-right: 1px solid var(--border); overflow-y: auto;
+}
+.sh-side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 10px 8px 16px; }
+.sh-site { font-weight: 800; font-size: 15px; color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+.sh-fold { background: none; border: 1px solid transparent; color: var(--text-dim); border-radius: 8px; padding: 2px 9px; font-size: 16px; flex: none; }
+.sh-fold:hover { border-color: var(--border); color: var(--text); }
+.sh-nav { flex: 1; padding: 0 8px 12px; }
+.sh-group { padding: 6px 0; }
+.sh-group + .sh-group { border-top: 1px solid var(--border); }
+.sh-group-label {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+  padding: 8px 10px 4px; font-size: 12px; font-weight: 700; color: var(--text-dim); overflow-wrap: anywhere;
+}
+.sh-switch { font-weight: 600; text-decoration: none; color: var(--link); flex: none; }
+.sh-item {
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 9px;
+  color: var(--text); text-decoration: none; font-size: 14px; line-height: 1.35;
+}
+.sh-item:hover { background: var(--surface-2); }
+.sh-item.on { background: var(--surface-2); color: var(--accent); font-weight: 700; box-shadow: inset 3px 0 0 var(--accent); }
+.sh-item .sh-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.sh-item.sub { padding: 6px 10px 6px 32px; font-size: 13px; }
+.sh-item.big { padding: 12px; font-size: 15px; }
+.sh-badge { background: var(--danger); color: #fff; border-radius: 999px; font-size: 11px; font-weight: 800; padding: 1px 7px; line-height: 1.5; }
+.sh-side-foot { padding: 8px 12px 16px; border-top: 1px solid var(--border); }
+.sh-side-foot .sh-item { margin: 0 -4px 8px; }
+.sh-theme {
+  width: 100%; text-align: left; background: none; border: 1px solid var(--border); border-radius: 9px;
+  color: var(--text); padding: 8px 10px; font-size: 13px;
+}
+.sh-theme:hover { border-color: var(--accent); }
+.sh-open {
+  position: fixed; left: 12px; bottom: 12px; z-index: 30; background: var(--surface); border: 1px solid var(--border);
+  color: var(--text); border-radius: 999px; padding: 8px 14px; font-size: 13px; font-weight: 700; box-shadow: var(--shadow);
+}
+.sh-tabs {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; background: var(--surface);
+  border-top: 1px solid var(--border); padding-bottom: env(safe-area-inset-bottom);
+}
+.sh-tab {
+  position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 7px 2px 6px; color: var(--text-dim); text-decoration: none; font: inherit; font-size: 11px; font-weight: 600;
+  background: none; border: 0;
+}
+.sh-tab.on { color: var(--accent); }
+.sh-tab .sh-badge { position: absolute; top: 3px; left: calc(50% + 6px); font-size: 10px; padding: 0 5px; }
+/* 運営のシート（スマホ。下から出る） */
+.sh-sheet { position: fixed; inset: 0; z-index: 60; }
+.sh-sheet-back { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.45); }
+.sh-sheet-panel {
+  position: absolute; left: 0; right: 0; bottom: 0; max-height: 82dvh; overflow-y: auto; background: var(--surface);
+  border-radius: 16px 16px 0 0; padding: 10px 12px calc(16px + env(safe-area-inset-bottom)); box-shadow: var(--shadow);
+}
+.sh-sheet-head { display: flex; justify-content: space-between; align-items: center; padding: 4px 6px 6px; }
+.sh-sheet .sh-theme { margin-top: 12px; }
+@media (max-width: 899.98px) {
+  body.sh-on:not([data-shell-task]) { padding-bottom: calc(60px + env(safe-area-inset-bottom)); }
+  body.sh-on:not([data-shell-task]) .sh-tabs { display: flex; }
+  /* 下に出るもの（知らせ・新しい版の案内）はタブの上へ */
+  body.sh-on:not([data-shell-task]) .alert.toast,
+  body.sh-on:not([data-shell-task]) .pwa-update:not(.top) { bottom: calc(72px + env(safe-area-inset-bottom)); }
+  /* 管理画面の区分: 横に流せるタブにして、スクロールしても上に残す（09 §3.2） */
+  .admin-wrap .tabs {
+    position: sticky; top: 0; z-index: 4; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+    margin: 8px -12px 6px; padding: 8px 12px; background: var(--bg);
+  }
+  .admin-wrap .tabs::-webkit-scrollbar { display: none; }
+  .admin-wrap .tabs .btn { flex: none; }
+}
+@media (min-width: 900px) {
+  body.sh-on { padding-left: 240px; }
+  body.sh-on .sh-side { display: flex; }
+  body.sh-on.sh-collapsed { padding-left: 0; }
+  body.sh-on.sh-collapsed .sh-side { display: none; }
+  body.sh-on.sh-collapsed .sh-open { display: block; }
+  /* 左のメニューにあるもの（テーマの切り替え）は、メニューが出ている間は画面の中に重ねて出さない */
+  body.sh-on:not(.sh-collapsed) .sh-narrow-only { display: none; }
+  /* 管理画面の区分は左のメニューに出す（畳んだときは画面の上のタブ） */
+  body.sh-on.sh-has-subs:not(.sh-collapsed) .admin-wrap .tabs { display: none; }
+}
+@media print { .sh-side, .sh-tabs, .sh-open, .sh-sheet { display: none !important; } body.sh-on { padding: 0 !important; } }
+
+/* ===== 見た目の決まり（09 §3.3）: 行ごと押せる一覧・「…」のメニュー・リアクションの札 ===== */
+ul.list { list-style: none; margin: 6px 0 0; padding: 0; border-top: 1px solid var(--border); }
+.list-row {
+  display: flex; align-items: center; gap: 8px; padding: 10px 6px; border-bottom: 1px solid var(--border);
+  color: var(--text); text-decoration: none; border-radius: 6px;
+}
+ul.list > li:last-child > .list-row { border-bottom: 0; }
+a.list-row:hover { background: var(--surface-2); }
+.lr-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.lr-title { font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.lr-sub { font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
+/* 演目の説明（大会ページの一覧。1 行で切る。全部は演目ページで） */
+.lr-desc { font-size: 12px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.track-card a.tc-onair { display: block; color: inherit; text-decoration: none; }
+.track-card a.tc-onair:hover { text-decoration: underline; }
+.lr-chev { color: var(--text-dim); font-size: 20px; line-height: 1; flex: none; }
+.list-row .live-badge, .list-row .pill { flex: none; }
+/* 大会ページのトラックのカード（押せるカードではないので、浮き上がらせない） */
+.track-card { cursor: default; }
+.track-card:hover { transform: none; border-color: var(--border); }
+.track-card .rc-head { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.track-card .tc-onair { font-weight: 700; font-size: 17px; line-height: 1.45; margin: 6px 0 2px; overflow-wrap: anywhere; }
+.track-card > a.btn { align-self: flex-start; margin: 8px 0 4px; min-width: 9em; }
+/* 「…」のボタンと、その中のメニュー（common.js の popMenu） */
+.more-btn {
+  background: none; border: 1px solid transparent; color: var(--text-dim); border-radius: 999px;
+  padding: 2px 9px; font-size: 15px; line-height: 1.4; min-width: 32px;
+}
+.more-btn:hover, .more-btn:focus-visible { border-color: var(--border); color: var(--text); outline: none; }
+.popmenu {
+  position: fixed; z-index: 70; display: flex; flex-direction: column; min-width: 150px; padding: 4px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow);
+}
+.pm-item { background: none; border: 0; color: var(--text); text-align: left; padding: 9px 12px; border-radius: 8px; font-size: 14px; }
+.pm-item:hover, .pm-item:focus-visible { background: var(--surface-2); outline: none; }
+.pm-item.danger { color: var(--danger); }
+/* コメントの簡易リアクション（全種類をいつも並べる。押すと自分の分を付け外し） */
+.react-chip {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px; font-size: 13px;
+  background: var(--surface-2); border: 1px solid var(--border); color: var(--text); font-variant-numeric: tabular-nums;
+}
+.react-chip.on { background: rgba(91, 140, 255, 0.18); border-color: var(--accent); color: var(--accent); }
+.react-chip:disabled { cursor: default; }
+/* 簡易リアクション: まだ誰も付けていない種類は控えめに（押せば付く） */
+.react-chip.zero { background: none; padding: 2px 7px; }
+.msg .row2 { gap: 6px; }
+
+/* ===== 管理画面の並べ方（09 §3.2。admin-kit の createBox・rowList・rowItem・group・saveBar）===== */
+details.create-box { margin: 4px 0 14px; }
+details.create-box > summary { list-style: none; display: inline-block; cursor: pointer; }
+details.create-box > summary::-webkit-details-marker { display: none; }
+details.create-box[open] > summary { margin-bottom: 10px; }
+.create-body { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
+.arows { display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); margin-bottom: 16px; }
+.arow + .arow { border-top: 1px solid var(--border); }
+.arow.open { background: var(--surface-2); }
+.arow:first-child { border-radius: var(--radius) var(--radius) 0 0; }
+.arow:last-child { border-radius: 0 0 var(--radius) var(--radius); }
+.arow:only-child { border-radius: var(--radius); }
+.arow-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 12px 14px; }
+.arow-main { flex: 1 1 260px; min-width: 0; }
+.arow-title { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; overflow-wrap: anywhere; line-height: 1.4; }
+.arow-meta { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 13px; color: var(--text-dim); margin-top: 3px; }
+.arow-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-left: auto; }
+.arow-body { padding: 12px 14px 14px; border-top: 1px dashed var(--border); background: var(--surface); }
+.arow:last-child .arow-body { border-radius: 0 0 var(--radius) var(--radius); }
+.fgroup { padding: 14px 0 6px; border-top: 1px solid var(--border); }
+.fgroup:first-child { border-top: 0; padding-top: 0; }
+.fgroup-title { font-size: 14px; font-weight: 800; margin: 0 0 10px; }
+.save-bar {
+  position: sticky; bottom: 12px; z-index: 6; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  margin-top: 12px; padding: 10px 14px; background: var(--surface); border: 1px solid var(--accent);
+  border-radius: var(--radius-sm); box-shadow: var(--shadow);
+}
+.save-bar > span { margin-right: auto; font-weight: 700; font-size: 14px; }
+@media (max-width: 899.98px) {
+  body.sh-on:not([data-shell-task]) .save-bar { bottom: calc(70px + env(safe-area-inset-bottom)); }
+}
+/* 運営の画面（PC）: 左に主な一覧、右に動かない操作の欄（モデレーション・会場コントロール） */
+.admin-wrap.wide { max-width: 1400px; }
+.two-col { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (min-width: 1100px) {
+  .two-col { grid-template-columns: minmax(0, 1fr) 340px; }
+  .two-col > .side-panel { position: sticky; top: 12px; max-height: calc(100dvh - 24px); overflow-y: auto; }
+}
+
+/* ===== 外部 SSO のボタン（03 §9。各社の決まり: Google は白地に G、GitHub は黒地）===== */
+.sso-list { display: flex; flex-direction: column; gap: 10px; }
+.btn.sso {
+  display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%;
+  padding: 11px 16px; font-weight: 600; border-radius: var(--radius-sm); white-space: normal;
+}
+.btn.sso img { width: 20px; height: 20px; flex: none; }
+.btn.sso.google { background: #fff; color: #1f1f1f; border: 1px solid #747775; }
+.btn.sso.github { background: #24292f; color: #fff; border: 1px solid #24292f; }
+:root[data-theme="dark"] .btn.sso.github { border-color: #5b6280; }
+.or-sep { display: flex; align-items: center; gap: 10px; color: var(--text-dim); font-size: 13px; margin: 4px 0; }
+.or-sep::before, .or-sep::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
+/* 一覧の中のロゴ（白いロゴは黒い丸の上に） */
+.sso-badge { width: 28px; height: 28px; padding: 5px; border-radius: 999px; flex: none; background: #fff; border: 1px solid var(--border); }
+.sso-badge.github { background: #24292f; border-color: #24292f; }
+.sso-who { display: flex; gap: 10px; align-items: center; }
+#ac-sso li { flex-wrap: nowrap; }
+#ac-sso .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* ログインのカードの画像の決まり（.center-card img: 中央・下に余白）を、SSO のロゴには当てない */
+.btn.sso img { margin: 0; border-radius: 0; display: block; }
+.center-card .sso-badge { margin: 0; border-radius: 999px; }

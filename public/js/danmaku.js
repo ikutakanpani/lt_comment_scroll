@@ -5,10 +5,15 @@
 // 重なることを許容する。これは「コメントが重ならないよう表示位置を制御する」
 // 方式（ニコニコ動画の特許に係る方式）を採用しないための方針であり、
 // 将来も重なり回避ロジックを追加しないこと。
+// リアクションやモデレーター操作による「再表示」（pushReflow）も同じ push を通り、
+// 縦位置は通常のコメントと同じ純粋ランダムで決まる（強調は見た目だけで位置は制御しない）。
+import { reactionEntries } from './common.js';
 
 const MAX_CONCURRENT = 120; // DOM 膨張防止の上限（超過分は最も古いものから除去）
 
 export function createDanmaku(container) {
+  // opts.className: 追加クラス / opts.duration: 横断時間(ms) /
+  // opts.badges: 本文の前に置く強調バッジ（文字列の配列。例 ['👍 3']）
   function push(text, opts = {}) {
     if (!text) return;
     // 上限超過時は古いものから間引く
@@ -16,7 +21,21 @@ export function createDanmaku(container) {
 
     const node = document.createElement('span');
     node.className = 'dm-item' + (opts.className ? ` ${opts.className}` : '');
-    node.textContent = text;
+    if (opts.badges && opts.badges.length) {
+      // バッジ + 本文。どちらも textContent で挿入する（HTML として解釈させない）
+      for (const b of opts.badges) {
+        const badge = document.createElement('span');
+        badge.className = 'dm-badge';
+        badge.textContent = b;
+        node.appendChild(badge);
+      }
+      const body = document.createElement('span');
+      body.className = 'dm-text';
+      body.textContent = text;
+      node.appendChild(body);
+    } else {
+      node.textContent = text;
+    }
     container.appendChild(node);
 
     const W = container.clientWidth || 800;
@@ -39,4 +58,23 @@ export function createDanmaku(container) {
   }
 
   return { push, clear };
+}
+
+// `comment:reflow`（リアクション付与・モデレーター操作による再表示）を強調表示で流す。
+//   cause=reaction  … 今回付いたリアクション（p.types）を「絵文字 + 現在の件数」のバッジで示す
+//   cause=moderator … 📌 と、件数 1 以上の全リアクションを示す
+// 読む時間を確保するため、通常より少しゆっくり横断させる。
+export function pushReflow(danmaku, p) {
+  if (!p || !p.comment || !p.comment.body) return;
+  const moderator = p.cause === 'moderator';
+  const types = Array.isArray(p.types) ? p.types : [];
+  const badges = reactionEntries(p.comment.reactions, moderator ? null : types)
+    .filter((e) => e.count > 0)
+    .map((e) => `${e.emoji} ${e.count}`);
+  if (moderator) badges.unshift('📌');
+  danmaku.push(p.comment.body, {
+    className: moderator ? 'dm-reflow dm-pick' : 'dm-reflow',
+    badges,
+    duration: 9000 + Math.random() * 2000,
+  });
 }

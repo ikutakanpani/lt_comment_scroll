@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0f1419" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <title>ポータル — LT Comment Scroll</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body data-shell>
+  <main class="app page">
+    <header class="topbar">
+      <strong data-site-name>LT Comment Scroll</strong>
+    </header>
+    <div id="p-passkey" class="notice-bar hidden"></div>
+    <div id="p-install" class="notice-bar hidden"></div>
+    <section class="sect">
+      <h1>テナント</h1>
+      <div id="p-tenants" class="rooms"></div>
+      <p id="p-empty" class="muted hidden">所属しているテナントはありません。招待リンクから参加してください。</p>
+    </section>
+  </main>
+  <script type="module" src="/js/shell.js"></script>
+  <script type="module" src="/js/portal.js"></script>
+</body>
+</html>

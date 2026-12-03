@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0f1419" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <title>一括プレビュー</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body class="mv-body">
+  <header class="mv-head">
+    <h1>一括プレビュー <span id="mv-name" class="mv-note"></span></h1>
+    <span id="mv-status" class="mv-status">…</span>
+    <span class="mv-note">確認用の小さい映像（約 10fps・1 秒ほど遅れます）。赤枠＝投影中の演目。</span>
+  </header>
+  <main id="mv-grid" class="mv-grid"></main>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script type="module" src="/js/multiview.js"></script>
+</body>
+</html>
