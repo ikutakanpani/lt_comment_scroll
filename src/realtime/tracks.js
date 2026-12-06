@@ -13,6 +13,13 @@
 //   overlay:clear {trackId}                                event.operate（そのトラックの送出元の画像を消す。画像はデバイスに付くので、
 //                                                          同じ送出元を使うほかのトラックからも消える）
 //   track:set-qr {trackId, visible}                        event.operate（v1 の qr:set）
+//   演者映像（14 §12。どれも event.operate。変化は track:{id} へ camera:update。演目ごとの表示は camera:pip-visible）:
+//   track:camera-source {trackId, kind, deviceId?}         入力（browser＝ブラウザのカメラ / device＝括り付けた NanoKVM）
+//   program:set-camera-pip {programId, visible}            演者 PIP の表示（演目ごと）
+//   track:camera-pip-geometry {trackId, x, y, w}           演者 PIP の位置と幅
+//   track:camera-crop {trackId, x, y, w, h}                切り抜き
+//   track:set-camera-cut {trackId, on}                     カメラ割込み
+//   track:deck-row2 {trackId, role}                        Stream Deck の行 2 の役割（source / camera_pip）
 //   入力ソース・PIP・オンエアの変化は bus の stage.changed でも知らせる（発表者モニター・キオスクが使う。W8）。
 //   PIP の画像を出すのは、送出元のデバイスが有効のときだけ（imageOf・overlayChanged。2026-12-01 の点検の指摘:
 //   無効にしたデバイスの前の画像が、後から開いた画面にも出続けた）。
@@ -20,6 +27,7 @@
 const { errors } = require('../http/errors');
 const operate = require('../domain/operate');
 const devices = require('../domain/devices');
+const camera = require('../domain/camera');
 const { programView, trackView, viewerVideoOfTracks } = require('../domain/events');
 const { rooms, send } = require('./rooms');
 
@@ -50,11 +58,40 @@ function registerTracks(ctx, socket) {
     const res = await need(resolve.byTrackId(trackId));
     return { res, principal: allow(socket, 'event.operate', res) };
   }
+
+  /**
+   * 同じソケットから続けて届いた、同じトラックの指示（PIP の位置・演者映像の操作）は、届いた順に 1 つずつ処理する。
+   * 受け口は並行に動くので、そのままだと後の指示が先に書かれ、前の指示が上書きして、最後の一手が失われる
+   * （Stream Deck のダイヤルを続けて回したとき・PIP を引きずったとき。10 §10.29 で見つかった競合）。
+   * 前の指示が失敗しても、次の指示は処理する。
+   */
+  const turns = new Map();
+  function inTurn(trackId, fn) {
+    const key = String(trackId).slice(0, 64);
+    const run = (turns.get(key) || Promise.resolve()).then(fn);
+    const tail = run.then(() => {}, () => {});
+    turns.set(key, tail);
+    tail.then(() => { if (turns.get(key) === tail) turns.delete(key); });
+    return run;
+  }
   async function operateProgram(programId) {
     const res = await need(resolve.byProgramId(programId));
     return { res, principal: allow(socket, 'event.operate', res) };
   }
   const stageChanged = (res) => bus.emit('stage.changed', { tenantId: res.tenant.id, eventId: res.event.id, trackId: res.track.id });
+
+  /** サーバ合成の状態（合成トラックか・いまサーバ合成か。理由は運営にだけ。16 §10） */
+  async function composeOf(q, trackId, res) {
+    if (!ctx.compose) return { server: false, active: false };
+    const s = await ctx.compose.status(q, trackId);
+    return { server: s.server, active: s.active, ...(ctx.can(socket, 'event.operate', res) ? { reason: s.reason } : {}) };
+  }
+
+  // 会場コントロール向け: サーバ合成の状態を取り直す（入り切りの知らせ・オンエアの変更の後。理由つき）
+  handle(socket, 'track:compose-status', async (p) => {
+    const { res, principal } = await operateTrack(p.trackId);
+    return { compose: await inTenant(res.tenant.id, principal, (q) => composeOf(q, res.track.id, res)) };
+  });
 
   /** オンエアの知らせ（トラックの画面と大会の画面へ）。 */
   function emitOnAir(res, track, program) {
@@ -97,6 +134,8 @@ function registerTracks(ctx, socket) {
           eventId: res.event.id,
           qr: { visible: t.qr_visible, url },
           overlay: overlayView(t, await imageOf(q, t), slugsOf(res, t)),
+          camera: camera.cameraView(await camera.cameraRow(q, t.id), live), // 演者映像（使わないトラックは enabled: false。14）
+          compose: await composeOf(q, t.id, res), // サーバ合成（16 §7.1）
         },
         onAir: onAir ? programView(onAir, live) : null,
       };
@@ -114,6 +153,8 @@ function registerTracks(ctx, socket) {
   handle(socket, 'program:set-source', async (p) => {
     const { res, principal } = await operateProgram(p.programId);
     const out = await inTenant(res.tenant.id, principal, async (q) => {
+      // サーバ合成のトラックでは、ホームが別の中継サーバの NanoKVM を選べない（16 §5）
+      if (ctx.compose && p.kind === 'device') await ctx.compose.guard.deviceSource(q, { trackId: res.track.id, deviceId: p.deviceId });
       const row = await operate.setSource(q, { programId: res.program.id, kind: p.kind, deviceId: p.deviceId });
       const t = (await q('SELECT * FROM tracks WHERE id = $1', [row.track_id])).rows[0];
       return { row, onAir: t && t.on_air_program_id === row.id ? t : null };
@@ -134,7 +175,7 @@ function registerTracks(ctx, socket) {
     return { programId: row.id, visible: row.overlay_visible };
   });
 
-  handle(socket, 'track:overlay-geometry', async (p) => {
+  handle(socket, 'track:overlay-geometry', (p) => inTurn(p.trackId, async () => {
     const { res, principal } = await operateTrack(p.trackId);
     const { t, image } = await inTenant(res.tenant.id, principal, async (q) => {
       const row = await operate.setOverlayGeometry(q, { trackId: res.track.id, input: p });
@@ -143,7 +184,7 @@ function registerTracks(ctx, socket) {
     emitOverlay(res, t, image);
     stageChanged(res);
     return { overlay: overlayView(t, image, slugsOf(res, t)) };
-  });
+  }));
 
   handle(socket, 'track:overlay-lock', async (p) => {
     const { res, principal } = await operateTrack(p.trackId);
@@ -172,6 +213,35 @@ function registerTracks(ctx, socket) {
     // 画像の変化はトラックへの配信（overlayChanged）と発表者モニターへ images.onChange で知らせる
     if (t.overlay_device_id) images.remove(t.overlay_device_id);
     return { overlay: overlayView(t, null, slugsOf(res, t)) };
+  });
+
+  // ===== 演者映像（14）=====
+  /** トラックの演者映像の操作: 行を変えて、トラックの画面へ camera:update を送る */
+  const cameraOp = (p, fn, { stage = false, changed = false } = {}) => inTurn(p.trackId, async () => {
+    const { res, principal } = await operateTrack(p.trackId);
+    const row = await inTenant(res.tenant.id, principal, (q) => fn(q, res.track.id));
+    const view = camera.cameraView(row, live);
+    send(bus, rooms.track(res.track.id), 'camera:update', view);
+    if (stage) stageChanged(res); // 発表者モニター（割込み中の帯）
+    // 入力の変更は、演目の入力ソースに選べる NanoKVM が変わる（用途を分ける）。大会の管理などの開いている画面に読み直してもらう
+    if (changed) bus.emit('event.changed', { tenantId: res.tenant.id, eventId: res.event.id });
+    return { camera: view };
+  });
+  handle(socket, 'track:camera-source', (p) => cameraOp(p, async (q, trackId) => {
+    if (ctx.compose && p.kind === 'device') await ctx.compose.guard.deviceSource(q, { trackId, deviceId: p.deviceId }); // 16 §5
+    return camera.setCameraSource(q, { trackId, kind: p.kind, deviceId: p.deviceId });
+  }, { changed: true }));
+  handle(socket, 'track:camera-pip-geometry', (p) => cameraOp(p, (q, trackId) => camera.setCameraPipGeometry(q, { trackId, input: p })));
+  handle(socket, 'track:camera-crop', (p) => cameraOp(p, (q, trackId) => camera.setCameraCrop(q, { trackId, input: p })));
+  handle(socket, 'track:set-camera-cut', (p) => cameraOp(p, (q, trackId) => camera.setCameraCut(q, { trackId, on: p.on }), { stage: true }));
+  handle(socket, 'track:deck-row2', (p) => cameraOp(p, (q, trackId) => camera.setDeckRow2(q, { trackId, role: p.role })));
+
+  handle(socket, 'program:set-camera-pip', async (p) => {
+    const { res, principal } = await operateProgram(p.programId);
+    const row = await inTenant(res.tenant.id, principal, (q) => camera.setCameraPipVisible(q, { programId: res.program.id, visible: p.visible }));
+    send(bus, rooms.track(row.track_id), 'camera:pip-visible', { programId: row.id, trackId: row.track_id, visible: row.camera_pip_visible });
+    ctx.notify.programUpdate(res.event.id, programView(row, live));
+    return { programId: row.id, visible: row.camera_pip_visible };
   });
 
   handle(socket, 'track:set-qr', async (p) => {

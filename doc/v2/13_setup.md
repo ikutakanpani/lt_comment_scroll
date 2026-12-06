@@ -99,8 +99,8 @@ DATABASE_OWNER_URL=postgres://ltcs_owner:<OWNER_PW>@127.0.0.1:5432/ltcs
 中継サーバの Secret・招待やゲストのリンク・外部 SSO の秘密が読めない（[05](05_database.md) §9.3）。
 
 ```bash
-sudo ltcs migrate            # 表を作る。「完了: 5 件を適用しました」
-sudo ltcs migrate --check    # 「最新です（版 6）」
+sudo ltcs migrate            # 表を作る。「完了: 7 件を適用しました」
+sudo ltcs migrate --check    # 「最新です（版 7）」
 ```
 
 ## 5. 起動
@@ -174,7 +174,7 @@ CLI の一覧は `sudo ltcs help`。管理画面の使い方は [利用マニュ
 
 ## 9. 中継サーバ（LiveKit）をつなぐ
 
-映像（発表者の画面共有・NanoKVM の HDMI）は LiveKit が中継する。LiveKit 自体の導入（TLS・TURN・ポートの開放）は LiveKit の公式の文書に従う。
+映像（発表者の画面共有・NanoKVM の HDMI）は LiveKit が中継する。LiveKit 自体の導入（TLS・TURN・ポートの開放）は、[07](07_media_servers.md) §20 の構成にする（手順と設定の見本は [`deploy/relay/`](../../deploy/relay/README.md)。細かい項目は LiveKit の公式の文書）。
 LT とつなぐために要るのは次のこと。
 
 | LiveKit の側 | 内容 |
@@ -203,6 +203,7 @@ sudo ltcs media-server allow SFU1 --tenant demo --default     # テナントに�
 ```
 
 - **`allow … --default` を忘れると、そのテナントでは演目を作れない**（「中継サーバが割り当てられていません」）。テナントを足すたびに行う（画面なら「サーバ管理」→ テナントの「設定」）。
+- サーバ合成（会場の映像を GPU のある中継サーバで重ねて送る。[16](16_server_compose.md)）を使うなら、GPU（NVIDIA）を載せた中継サーバの機械に合成プログラムを入れる: [`stage-compositor/README.md`](../../stage-compositor/README.md)「本番（合成サーバ）での導入」（合成キーは `sudo ltcs media-server compose-key <名前>` か、サーバ管理の中継サーバの「…」から）。入れなくても、今までどおり端末で重ねて動く。
 - 一括プレビュー（会場コントロール）を使うなら、中継サーバの機械に縮小変換を入れる: [`preview-transcoder/README.md`](../../preview-transcoder/README.md)（変換キーは `sudo ltcs media-server preview-key SFU1`）。入れなくても配信・視聴は動く。
 - 縮小変換を入れると、その機械の CPU・メモリ・ネットワークも LT へ報告され、「サーバ管理」→「メトリクス」に出る（[07](07_media_servers.md) §18。入れていない中継サーバは、接続数だけ出る）。
 - 互換モード（WebCodecs の送出を受ける別のプログラム）は、このリポジトリには含まない。受け口が無ければ `--fallback-url` は付けない（発表ページに切替が出ないだけ）。

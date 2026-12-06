@@ -149,6 +149,23 @@
 .ctl-pip-side { flex: 1 1 150px; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .ctl-pip-side > .ops-field { align-self: stretch; }
 
+/* 演者映像（演目の表の下・表の外）: 名前と配信の状態・入力・操作（14 §8.1） */
+.ctl-camera {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
+  padding: 12px 16px; border-top: 2px solid var(--border); background: var(--surface-2);
+}
+.ctl-camera-name { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.ctl-camera-src { flex: 0 1 220px; flex-direction: row; align-items: center; gap: 6px; }
+.ctl-camera-src > select { flex: 1; min-width: 0; font-size: 13px; padding: 6px 8px; }
+.ctl-camera-act { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+/* 演者 PIP を使うトラック: 「PIP」「演者PIP」を 1 行に並べられる幅にする（PC。狭い画面では折り返す） */
+@media (min-width: 900px) { .ctl-table.has-campip .ctl-src { min-width: 232px; } }
+/* カメラ割込み中（会場の映像が演者のカメラ）。Stream Deck のキー・発表者モニターの帯と同じ赤紫 */
+.btn.cut-on { background: #8a1f5c; border-color: #8a1f5c; color: #fff; }
+.pill.cut { background: #8a1f5c; color: #fff; }
+/* 演者 PIP: 配置の編集・Stream Deck の 3 段目の役割 */
+.ctl-campip { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.ctl-campip > .ops-field { align-self: stretch; }
 /* ステージ URL（押すとコピー） */
 .ctl-url + .ctl-url { margin-top: 10px; }
 .ctl-url-label { display: block; font-size: 12px; color: var(--text-dim); margin-bottom: 2px; }
@@ -178,7 +195,7 @@
 /* ソースと PIP */
 .ctl-src { min-width: 9.5em; }
 .ctl-src select { width: 100%; padding: 6px 8px; font-size: 13px; }
-.ctl-pip { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; color: var(--text-dim); }
+.ctl-pip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px; color: var(--text-dim); } /* PIP・演者PIP。狭ければ縦に */
 /* 表示・プレビュー・発表ページ（発表ページは新しいタブで開く小さなリンク。ボタンを 3 つ縦に積んで行を高くしない） */
 .ctl-act-box { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
 .ctl-act-box > .ctl-present { font-size: 12px; line-height: 1.3; text-align: center; white-space: nowrap; }

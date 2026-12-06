@@ -31,6 +31,7 @@ const { newDeviceKey } = require('../auth/deviceKeys');
 const { rooms, send } = require('../realtime/rooms');
 const { createNotify } = require('../realtime/notify');
 const { programView } = require('../domain/events');
+const camera = require('../domain/camera');
 const mediaRooms = require('../media/rooms');
 const { overlayView } = require('../realtime/tracks');
 
@@ -132,6 +133,23 @@ function deviceRoutes(deps) {
     for (const row of rows.rows) screens.programUpdate(row.event_id, programView(row, live));
   };
 
+  // 演者映像の入力にしているトラック（14 §5.2。削除・括り付けの解除では DB がブラウザのカメラへ戻すので、先に引く）
+  const camerasUsing = async (q, deviceId, eventId = null) => (await q(
+    'SELECT id FROM tracks WHERE camera_device_id = $1 AND ($2::uuid IS NULL OR event_id = $2)', [deviceId, eventId],
+  )).rows.map((r) => r.id);
+  // それらのトラックの演者映像のいまの状態を、開いている画面へ知らせる（映像を取り直してもらう）
+  const announceCameras = async (tenantId, trackIds) => {
+    if (!trackIds || !trackIds.length) return;
+    const rows = await withTenant(pools.app, { tenantId }, async (q) => {
+      const out = [];
+      for (const id of trackIds) out.push(await camera.cameraRow(q, id));
+      return out;
+    });
+    for (const row of rows) if (row) screens.camera(camera.cameraView(row, media ? media.live : null));
+  };
+  const announceCamerasSafe = (tenantId, trackIds) => announceCameras(tenantId, trackIds)
+    .catch((e) => deps.log && deps.log.error(`[device] 演者映像の知らせを送れません: ${e.message}`));
+
   const inTenant = (req, fn) => {
     const tenantId = req.resource.tenant.id;
     const actor = actors.user(req.auth.user);
@@ -168,8 +186,13 @@ function deviceRoutes(deps) {
     const input = req.body || {};
     const out = await inTenant(req, async (q, c) => {
       const r = await devices.updateDevice(q, { id, input });
+      // サーバ合成のトラックで使われている NanoKVM のホームは、そのトラックの中継サーバ以外へ変えられない（16 §5）
+      if (media && media.compose && 'mediaServerId' in input && input.mediaServerId) {
+        await media.compose.guard.deviceHome(q, { deviceId: id, serverId: input.mediaServerId });
+      }
       await c.audit('device.update', { targetType: 'device', targetId: id, details: { keys: Object.keys(input) } });
       r.using = await programsUsing(q, id);
+      r.cameras = await camerasUsing(q, id);
       const events = (await q(
         `SELECT event_id FROM device_event_bindings WHERE device_id = $1 UNION SELECT event_id FROM device_output_assignments WHERE device_id = $1`,
         [id],
@@ -195,6 +218,7 @@ function deviceRoutes(deps) {
     // NanoKVM の停止・再開・ホームの付け替え: 入力ソースにしている演目の映像の行き先が変わる（停止なら画面共有に戻る）
     if (row.kind === 'nanokvm' && (row.status !== before.status || row.media_server_id !== before.media_server_id)) {
       await announcePrograms(row.tenant_id, out.using).catch((e) => deps.log && deps.log.error(`[device] 演目の知らせを送れません: ${e.message}`));
+      await announceCamerasSafe(row.tenant_id, out.cameras); // 演者映像の入力にしているトラックも
     }
     const kicked = await notify.kicked(kick);
     res.json({ device: devices.publicDevice(row), ...(kicked === null ? {} : { kicked }) });
@@ -204,6 +228,7 @@ function deviceRoutes(deps) {
     const id = idParam(req.params.id);
     const out = await inTenant(req, async (q, c) => {
       const using = await programsUsing(q, id);
+      const cameras = await camerasUsing(q, id);
       // PIP の送出元にしていたトラック（削除で DB が「なし」に戻すので、先に引く）
       const pip = (await q('SELECT id FROM tracks WHERE overlay_device_id = $1', [id])).rows.map((x) => x.id);
       const r = await devices.deleteDevice(q, id);
@@ -211,7 +236,7 @@ function deviceRoutes(deps) {
       const tracks = pip.length
         ? (await q('SELECT tr.*, e.slug AS event_slug FROM tracks tr JOIN events e ON e.id = tr.event_id WHERE tr.id = ANY($1::uuid[])', [pip])).rows
         : [];
-      return { ...r, using, tracks };
+      return { ...r, using, tracks, cameras };
     });
     deps.bus.emit('device.changed', { deviceId: id, tenantId: out.row.tenant_id }); // セッションは削除で消えている
     // NanoKVM: ホームの中継サーバの部屋から外す（外せたかを応答に載せる。残っても、次の照合が「台帳に無いデバイス」として外す）
@@ -228,6 +253,7 @@ function deviceRoutes(deps) {
     notify.events(out.row.tenant_id, out.events);
     // 入力ソースにしていた演目は画面共有に戻った（DB のトリガ）。開いている画面に知らせて映像を取り直してもらう
     await announcePrograms(out.row.tenant_id, out.using).catch((e) => deps.log && deps.log.error(`[device] 演目の知らせを送れません: ${e.message}`));
+    await announceCamerasSafe(out.row.tenant_id, out.cameras); // 演者映像の入力にしていたトラックは、ブラウザのカメラに戻った
     const kicked = await notify.kicked(kick);
     res.json({ ok: true, ...(kicked === null ? {} : { kicked }) });
   }));
@@ -272,14 +298,16 @@ function deviceRoutes(deps) {
     const out = await inTenant(req, async (q, c) => {
       // この大会で入力ソースにしていた演目（解除で DB のトリガが画面共有に戻す）
       const using = (await q('SELECT id FROM programs WHERE source_device_id = $1 AND event_id = $2', [id, eventId])).rows.map((r) => r.id);
+      const cameras = await camerasUsing(q, id, eventId); // 演者映像の入力にしていたトラック（解除でブラウザのカメラに戻る）
       const ok = await devices.unbindInput(q, { deviceId: id, eventId });
       if (ok) await c.audit('device.unbind', { targetType: 'device', targetId: id, details: { eventId } });
-      return { ok, using };
+      return { ok, using, cameras };
     });
     const removed = out.ok;
     if (removed) {
       notify.events(req.resource.tenant.id, [eventId]);
       await announcePrograms(req.resource.tenant.id, out.using).catch((e) => deps.log && deps.log.error(`[device] 演目の知らせを送れません: ${e.message}`));
+      await announceCamerasSafe(req.resource.tenant.id, out.cameras);
     }
     res.json({ removed });
   }));

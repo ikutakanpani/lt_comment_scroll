@@ -199,6 +199,8 @@ function serverCard(name) {
   });
   const conns = tile({ label: '接続数（参加者）', lines: [{ key: 'conns', color: 1 }], format: fmtInt, floor: 5 });
   c.tiles.append(cpu.node, mem.node, net.node, conns.node);
+  // GPU（サーバ合成の合成プログラムが報告している中継サーバだけ。報告が来たら札を足す。07 §18.5）
+  let gpu = null;
   return {
     node: c.node,
     update(s, meta) {
@@ -226,9 +228,28 @@ function serverCard(name) {
         subText: isNum(cur.rooms) ? `部屋 ${cur.rooms}` : '',
         missing: isNum(cur.conns) ? '' : (s.status === 'disabled' ? '停止中のサーバには聞きません' : '中継サーバから取れません'),
       });
+      if (s.gpu && !gpu) {
+        gpu = tile({ label: 'GPU', lines: [{ key: 'gpu', name: '全体', color: 1 }, { key: 'gpuEnc', name: '符号化', color: 2 }], ...PCT });
+        c.tiles.append(gpu.node);
+      }
+      if (gpu) {
+        const g = s.gpu || { reporting: false, lastAt: null, name: null };
+        const sub = [
+          g.name,
+          isNum(cur.gpuDec) ? `復号 ${fmtPct(cur.gpuDec)}` : null,
+          isNum(cur.gpuMemTotal) ? `メモリ ${fmtBytes(cur.gpuMemUsed)} / ${fmtBytes(cur.gpuMemTotal)}` : null,
+          isNum(cur.gpuTemp) ? `${cur.gpuTemp}℃` : null,
+          isNum(cur.gpuSessions) ? `符号化 ${cur.gpuSessions} 本` : null,
+        ].filter(Boolean).join('・');
+        gpu.update({
+          ...base, parts: [fmtPct(cur.gpu), fmtPct(cur.gpuEnc)], subText: sub, high: cur.gpu >= HIGH,
+          missing: g.reporting ? '' : (g.lastAt ? `報告なし（最後 ${fmtClock(Math.round(g.lastAt / 1000))}）` : '報告なし'),
+        });
+      }
       c.tableBox.replaceChildren(tableOf([
         { key: 'cpu', label: 'CPU', format: fmtPct }, { key: 'mem', label: 'メモリ', format: fmtPct },
         { key: 'rx', label: '受信', format: fmtBps }, { key: 'tx', label: '送信', format: fmtBps }, { key: 'conns', label: '接続数', format: fmtInt },
+        ...(gpu ? [{ key: 'gpu', label: 'GPU', format: fmtPct }, { key: 'gpuEnc', label: 'GPU 符号化', format: fmtPct }] : []),
       ], s.series, meta.stepSec));
     },
   };

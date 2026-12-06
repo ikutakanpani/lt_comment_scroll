@@ -292,8 +292,12 @@ async function assignmentFor(q, deviceId) {
 
 /** 大会のデバイス（括り付けた入力と、割り当てられた出力） */
 async function eventDevices(q, eventId) {
+  // camera_track_*: この大会で、その NanoKVM を演者映像の入力にしているトラック（演目の入力ソースの選択肢から外す。14 §5.2）
   const inputs = (await q(
-    `SELECT d.* FROM devices d JOIN device_event_bindings b ON b.device_id = d.id AND b.event_id = $1 ORDER BY d.kind, d.name, d.code`,
+    `SELECT d.*, ct.id AS camera_track_id, ct.name AS camera_track_name
+       FROM devices d JOIN device_event_bindings b ON b.device_id = d.id AND b.event_id = $1
+       LEFT JOIN tracks ct ON ct.event_id = b.event_id AND ct.camera_device_id = d.id
+      ORDER BY d.kind, d.name, d.code`,
     [eventId],
   )).rows;
   const outputs = (await q(
@@ -302,7 +306,10 @@ async function eventDevices(q, eventId) {
     [eventId],
   )).rows;
   return [
-    ...inputs.map((d) => ({ ...publicDevice(d), hasKey: undefined })),
+    ...inputs.map((d) => ({
+      ...publicDevice(d), hasKey: undefined,
+      ...(d.kind === 'nanokvm' ? { cameraTrackId: d.camera_track_id || null, cameraTrackName: d.camera_track_name || null } : {}),
+    })),
     ...outputs.map((d) => ({ ...publicDevice(d), hasKey: undefined, assignment: assignmentOf(d) })),
   ];
 }

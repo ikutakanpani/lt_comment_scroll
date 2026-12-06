@@ -127,6 +127,53 @@ test('割り当てた液晶に、待機 → 投影停止 → 投影中（発表�
   assert.deepEqual(lcd.statusOf({ id: dev.id, iotNumber: 7 }, false), { state: 'unbound' });
 });
 
+test('カメラ割込み中は、帯を「カメラ中」にする（トラック追従と、演目固定でその演目がオンエアの液晶。14 §8.6）', async () => {
+  const dev = (await admin.client.get(A)).body.devices.find((d) => d.kind === 'lcd');
+  assert.equal((await admin.client.put(`${A}/${dev.id}/assignment`, { eventId: ev.eventId })).status, 200);
+  const op = await socketOf(env, admin.client, sockets);
+  await ask(op, 'track:set-on-air', { trackId: ev.trackId, programId: ev.programId });
+  await until(() => modelOf() && modelOf().title === '一番目' && modelOf().state !== 'camera', { msg: 'ふだんの帯' });
+  const before = modelOf().state;
+  // 割込み ON → カメラ中（題名はそのまま）。演目を切り替えても、待機でも続く
+  assert.equal((await admin.client.patch(`/api/t/demo/e/lt1/tracks/${ev.trackId}`, { cameraCut: true })).status, 200);
+  assert.equal((await ask(op, 'track:set-camera-cut', { trackId: ev.trackId, on: true })).camera.cut, true);
+  await until(() => modelOf().state === 'camera' && modelOf().title === '一番目', { msg: 'カメラ中' });
+  await ask(op, 'track:set-on-air', { trackId: ev.trackId, programId: p2 });
+  await until(() => modelOf().state === 'camera' && modelOf().title === '二番目', { msg: '演目を切り替えてもカメラ中' });
+  await ask(op, 'track:set-on-air', { trackId: ev.trackId, programId: null });
+  await until(() => modelOf().state === 'camera' && modelOf().title === 'LT 大会', { msg: '待機でもカメラ中' });
+  // 演目固定の液晶: その演目がオンエアでない間は、カメラ中にしない
+  assert.equal((await admin.client.patch(`/api/t/demo/e/lt1/outputs/${dev.id}`, { programId: p2 })).status, 200);
+  await until(() => modelOf().title === '二番目' && modelOf().state === 'stop', { msg: '演目固定（オンエアでない）' });
+  await ask(op, 'track:set-on-air', { trackId: ev.trackId, programId: p2 });
+  await until(() => modelOf().state === 'camera', { msg: '演目固定（その演目がオンエア）' });
+  // 解除 → 元の帯。「使わない」にしても解除される
+  await ask(op, 'track:set-camera-cut', { trackId: ev.trackId, on: false });
+  await until(() => modelOf().state === 'stop', { msg: '解除' });
+  await ask(op, 'track:set-camera-cut', { trackId: ev.trackId, on: true });
+  await until(() => modelOf().state === 'camera', { msg: 'もう一度カメラ中' });
+  assert.equal((await admin.client.patch(`/api/t/demo/e/lt1/tracks/${ev.trackId}`, { cameraCut: false })).status, 200);
+  await until(() => modelOf().state === 'stop', { msg: '使わないにしたら解除' });
+  assert.ok(['stop', 'live'].includes(before));
+  await admin.client.delete(`${A}/${dev.id}/assignment`);
+  await until(() => lastTargets().list.length === 0, { msg: '解除' });
+});
+
+test('描画: 「カメラ中」の帯を描ける（ほかの状態と違う絵になる）', () => {
+  const render = require('../../src/lcd/render');
+  try {
+    render.init({ fontPath: require('node:path').join(__dirname, '..', '..', 'assets', 'fonts', 'SourceHanSansJP-Bold.otf') });
+  } catch (e) {
+    return; // 画像のライブラリ・フォントが無い環境では確かめない（描画プロセスの試験と同じ扱い）
+  }
+  const size = { w: 320, h: 240 };
+  const view = (state) => ({ state, title: '一番目', clock: '12:34:56', image: 'none', visible: false });
+  const cam = render.renderScreen(view('camera'), size, null);
+  assert.ok(cam.length > 500);
+  assert.notEqual(Buffer.compare(cam, render.renderScreen(view('live'), size, null)), 0);
+  assert.notEqual(Buffer.compare(cam, render.renderScreen(view('stop'), size, null)), 0);
+});
+
 test('IOT_SCREEN_TOKEN が無ければ何もしない（描画プロセスを起動しない）', async () => {
   let n = 0;
   const off = createPresenterLcd({

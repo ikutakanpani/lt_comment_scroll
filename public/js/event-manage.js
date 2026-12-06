@@ -253,6 +253,14 @@ function trackBlock(t, i, tracks) {
       `演目 ${progs.length}`,
       `中継サーバ: ${srv ? `${srv.name}${t.defaultMediaServerId ? '' : '（既定）'}` : t.defaultMediaServerId ? '—' : 'なし'}`,
       `一般参加者への映像: ${t.viewerVideo ? '公開' : '会場だけ'}${typeof t.viewerVideoSetting === 'boolean' ? '' : '（大会に従う）'}`,
+      // 演者映像（使うトラックだけ出す。14 §4）
+      t.cameraPip || t.cameraCut ? `演者映像: ${[t.cameraPip ? '演者 PIP' : null, t.cameraCut ? 'カメラ割込み' : null].filter(Boolean).join('・')}` : null,
+      // サーバ合成（合成サーバを中継サーバにしたトラックだけ出す。設定は無い＝自動。条件を満たしていなければ理由。16 §7.2）
+      t.compose && t.compose.server
+        ? (t.compose.blockers.length
+          ? el('span', { class: 'warn-text', text: `サーバ合成: 条件を満たしていません — ${t.compose.blockers.join('／')}` })
+          : 'サーバ合成: あり')
+        : null,
     ],
     details: () => trackSettings(t),
     detailsLabel: '設定',
@@ -302,28 +310,51 @@ function trackSettings(t) {
     { value: 'on', label: videoLabel(true) },
     { value: 'off', label: videoLabel(false) },
   ], videoValue(t.viewerVideoSetting), { 'aria-label': `${t.name} の一般参加者への映像の公開`, 'data-draft': `track:${t.id}:video` });
+  // 演者映像（演者を写すカメラ。14 §4）: 演者 PIP とカメラ割込みを、別々に使う・使わない。既定は使わない（今までどおり）
+  const useOpts = [{ value: 'off', label: '使わない' }, { value: 'on', label: '使う' }];
+  const camPipSel = select(useOpts, t.cameraPip ? 'on' : 'off', { 'aria-label': `${t.name} の演者 PIP`, 'data-draft': `track:${t.id}:campip` });
+  const camCutSel = select(useOpts, t.cameraCut ? 'on' : 'off', { 'aria-label': `${t.name} のカメラ割込み`, 'data-draft': `track:${t.id}:camcut` });
   // 変えたものだけ送る（映像の公開を送ると、開いている画面へ知らせが飛ぶため）
   const save = () => {
     const body = {};
     if ((srvSel.value || null) !== (t.defaultMediaServerId || null)) body.defaultMediaServerId = srvSel.value || null;
     const video = videoInput(videoSel.value);
     if (video !== (typeof t.viewerVideoSetting === 'boolean' ? t.viewerVideoSetting : null)) body.viewerVideo = video;
+    if ((camPipSel.value === 'on') !== !!t.cameraPip) body.cameraPip = camPipSel.value === 'on';
+    if ((camCutSel.value === 'on') !== !!t.cameraCut) body.cameraCut = camCutSel.value === 'on';
     if (!Object.keys(body).length) { say('変更はありません。', false); return; }
+    // 中継サーバを変える: いまある演目は前のサーバに載ったままなので、一緒に移すかを聞く（配信中の演目は残る）
+    if ('defaultMediaServerId' in body) {
+      const target = body.defaultMediaServerId ? servers().find((s) => s.id === body.defaultMediaServerId) : inheritedServer();
+      const others = target ? state.d.programs.filter((p) => p.trackId === t.id && p.mediaServerId !== target.id) : [];
+      if (others.length && confirm(`「${t.name}」の演目 ${others.length} 件は、いまの中継サーバに載ったままです。これらも「${target.name}」へ移しますか？\n（配信中の演目は移しません。「キャンセル」なら、これから作る演目だけが新しいサーバに載ります）`)) {
+        body.movePrograms = true;
+      }
+    }
     const okText = [
       'defaultMediaServerId' in body ? 'トラックの中継サーバを保存しました。' : null,
       'viewerVideo' in body ? `「${t.name}」の映像の公開を保存しました。` : null,
+      'cameraPip' in body || 'cameraCut' in body ? `「${t.name}」の演者映像の設定を保存しました。` : null,
     ].filter(Boolean).join('\n');
     run(async () => {
       const r = await api(M(`/tracks/${t.id}`), { method: 'PATCH', body });
       clearDrafts(`track:${t.id}:`); // 保存できた: 次の描画からサーバの値を出す
       state.open.delete(`track:${t.id}`); // 保存したら閉じる
       return r;
-    }, okText);
+    }, okText).then((r) => {
+      // 演目も移した: 結果（移した数・配信中で残した演目）を足して出す
+      if (!r || !body.movePrograms || typeof r.moved !== 'number') return;
+      const kept = r.kept || [];
+      const warns = (r.warnings || []).map((w) => `⚠ ${w.message}`); // 同時配信の目安（演目の中継サーバを変えたときと同じ。07 §3.1）
+      say([`${okText}\n演目 ${r.moved} 件を移しました。${kept.length ? `配信中の ${kept.length} 件（${kept.join('・')}）は移していません（配信を止めてから、演目の「中継サーバ」で変えてください）。` : ''}`, ...warns].join('\n'), kept.length > 0 || warns.length > 0);
+    });
   };
   const wrap = el('div', {}, [
     el('div', { class: 'form-grid two' }, [
       field('新しい演目の中継サーバ', srvSel, 'これから作る演目に使います'),
       field('一般参加者への映像の公開', videoSel, t.viewerVideo ? 'いまは公開' : 'いまは会場だけ'),
+      field('演者 PIP', camPipSel, '演者のカメラ映像を小さく重ねる'),
+      field('カメラ割込み', camCutSel, '会場の映像を演者のカメラに入れ替える'),
     ]),
     el('div', { class: 'row' }, [btn('保存', save, 'btn small')]),
   ]);
@@ -457,7 +488,8 @@ function programForm(p, close) {
     mediaServerId: select(serverOpts(), p.mediaServerId),
     source: select([
       { value: 'screen', label: '画面共有（発表者の PC）' },
-      ...inputsBound().filter((d) => d.kind === 'nanokvm').map((d) => ({ value: `device:${d.id}`, label: `${d.name}（NanoKVM）${d.status !== 'active' ? '・停止中' : ''}` })),
+      // 演者映像に選ばれている NanoKVM は出さない（用途を分ける。14 §5.2）
+      ...inputsBound().filter((d) => d.kind === 'nanokvm' && !d.cameraTrackId).map((d) => ({ value: `device:${d.id}`, label: `${d.name}（NanoKVM）${d.status !== 'active' ? '・停止中' : ''}` })),
     ], p.sourceKind === 'device' ? `device:${p.sourceDeviceId}` : 'screen'),
     // 発表者による題名・説明の編集の上書き（04 §4.6）
     presenterEdit: select([
@@ -551,7 +583,7 @@ function renderDevices() {
   $('em-inputs').replaceChildren(listTitle(`この大会に括り付けた入力デバイス（${ins.length}）`), rowList(ins.map((d) => rowItem({
     title: d.name,
     pills: [d.status !== 'active' ? statusPill('device', d.status) : null, d.kind === 'nanokvm' ? (d.live ? pill('配信中', 'visible') : pill('配信なし')) : null],
-    meta: [KIND_LABELS[d.kind] || d.kind],
+    meta: [KIND_LABELS[d.kind] || d.kind, d.cameraTrackName ? `演者映像: ${d.cameraTrackName}` : null],
   })), 'ありません。'));
   if (lcd) lcd.sync(outs); // 発表者モニターがある間だけ、状態の文言を取り直す
 }

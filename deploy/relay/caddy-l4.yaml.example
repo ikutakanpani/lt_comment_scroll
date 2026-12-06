@@ -1,0 +1,98 @@
+# 中継サーバの前段（caddy-l4）の設定の見本。/etc/caddy-l4/caddy.yaml（root 0644。秘密は入らない）
+# 仕様: doc/v2/07_media_servers.md §20。<ホスト名> を、この中継サーバのホスト名に置き換える（2 か所）。
+#
+# 443 の 1 つの口で、TLS をほどいたあと、最初の 1 バイトで振り分ける:
+#   0x00〜0x3f（STUN・TURN の通信）→ LiveKit の内蔵 TURN（127.0.0.1:5349。TLS なしで受ける＝ external_tls）
+#   それ以外（HTTP）              → 下の web（127.0.0.1:8080）→ LiveKit の合図の口（7880）・互換モードの受け口（8090）
+# こうすると、443 しか外へ出られない回線の端末でも、映像が通る（TURN/TLS）。
+storage:
+  module: file_system
+  root: /var/lib/caddy/.local/share/caddy
+logging:
+  logs:
+    default:
+      level: INFO
+apps:
+  tls:
+    certificates:
+      automate:
+        - "<ホスト名>"
+  http:
+    servers:
+      web:
+        listen:
+          - "127.0.0.1:8080"
+        automatic_https:
+          disable: true
+        routes:
+          # LiveKit（合図の WebSocket・管理の API）
+          - match:
+              - path:
+                  - "/rtc"
+                  - "/rtc/*"
+                  - "/twirp/*"
+            handle:
+              - handler: reverse_proxy
+                upstreams:
+                  - dial: "127.0.0.1:7880"
+          # 互換モードの受け口（fallback-sidecar。入れない機械では、この組を消す）
+          - match:
+              - path:
+                  - "/fb/*"
+            handle:
+              - handler: rewrite
+                strip_path_prefix: "/fb"
+              - handler: reverse_proxy
+                upstreams:
+                  - dial: "127.0.0.1:8090"
+          # ほかの道は LiveKit へ渡さない
+          - handle:
+              - handler: static_response
+                status_code: 200
+                headers:
+                  Content-Type:
+                    - "text/plain; charset=utf-8"
+                body: "OK\n"
+      # 80 は https へ送るだけ
+      acme_redirect:
+        listen:
+          - ":80"
+        automatic_https:
+          disable: true
+        routes:
+          - handle:
+              - handler: static_response
+                status_code: 308
+                headers:
+                  Location:
+                    - "https://{http.request.host}{http.request.uri}"
+  layer4:
+    servers:
+      main:
+        listen:
+          - ":443"
+        routes:
+          - match:
+              - tls:
+                  sni:
+                    - "<ホスト名>"
+            handle:
+              - handler: tls
+                connection_policies:
+                  - alpn:
+                      - "http/1.1"
+              - handler: subroute
+                routes:
+                  - match:
+                      - regexp:
+                          pattern: "^[\\x00-\\x3f]"
+                    handle:
+                      - handler: proxy
+                        upstreams:
+                          - dial:
+                              - "127.0.0.1:5349"
+                  - handle:
+                      - handler: proxy
+                        upstreams:
+                          - dial:
+                              - "127.0.0.1:8080"

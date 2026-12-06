@@ -1,0 +1,32 @@
+[Unit]
+Description=LT fallback sidecar (WebCodecs H.264 -> LiveKit pass-through)
+Documentation=file:///opt/lt_comment_scroll/doc/02_design/webrtc_fallback_spec.md
+After=network-online.target livekit-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fbsidecar
+Group=fbsidecar
+EnvironmentFile=/etc/fallback-sidecar.env
+ExecStart=/usr/local/bin/fallback-sidecar
+Restart=on-failure
+RestartSec=2
+# Hardening: loopback-only service, no privileges needed.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+# AF_NETLINK is required: pion/webrtc enumerates local routes/interfaces via
+# netlink to gather ICE candidates. Without it, PeerConnection negotiation
+# fails ("netlinkrib: address family not supported by protocol").
+RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target

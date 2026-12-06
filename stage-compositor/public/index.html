@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>サーバ合成の確認</title>
+  <link rel="stylesheet" href="/css/style.css" />
+  <link rel="stylesheet" href="/viewer.css" />
+</head>
+<body>
+  <div id="root" class="live-root">
+    <div id="l-stage" class="live-stage">
+      <video id="v" class="sc-video" autoplay muted playsinline></video>
+      <div id="l-wait" class="live-wait">つないでいます</div>
+      <div id="l-dm" class="dm-layer"></div>
+    </div>
+  </div>
+  <div id="panel" class="sc-panel">
+    <div class="sc-row">
+      <label>コーデック <select id="codec"></select></label>
+      <label><input type="checkbox" id="auto" /> コメントを自動で流す</label>
+      <select id="rate" aria-label="流す数">
+        <option value="1">毎秒 1</option>
+        <option value="3" selected>毎秒 3</option>
+        <option value="10">毎秒 10</option>
+      </select>
+      <button id="hide" type="button">数字を隠す</button>
+    </div>
+    <form id="say" class="sc-row">
+      <input id="text" type="text" maxlength="80" placeholder="流すコメント（この端末だけ）" autocomplete="off" />
+      <button type="submit">流す</button>
+    </form>
+    <pre id="stats" class="sc-stats"></pre>
+  </div>
+  <script type="module" src="/viewer.js"></script>
+</body>
+</html>

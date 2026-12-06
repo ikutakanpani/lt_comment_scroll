@@ -17,6 +17,7 @@ const { createRegistry } = require('./registry');
 const { createLiveState } = require('./liveState');
 const { createSync, listLive, countRooms, removeParticipant, removeParticipantUnless } = require('./sync');
 const { createDemand } = require('./demand');
+const { createCompose } = require('./compose');
 const sources = require('./sources');
 const tokens = require('./tokens');
 const rooms = require('./rooms');
@@ -104,6 +105,12 @@ function createMedia({ pools, cipher, bus, log = console, opts = {} }) {
       tell({ deviceCode: c.code, live: c.live, startedAt: c.startedAt });
       return;
     }
+    // 演者映像（ブラウザのカメラ。部屋の名前にトラックの ID が入っている。14 §10.3）
+    if (c.kind === 'camera') {
+      tell({ cameraTrackId: c.trackId, live: c.live, startedAt: c.startedAt });
+      return;
+    }
+    if (c.kind === 'compose') return; // 完成映像（サーバ合成）。compose.js が直接見る（16 §6.3）
     // 大会を引いてから知らせる。知らせる時点の状態を読む（引く間に変わっても、最後に届くのは今の状態）
     eventOf(c.programId).then((eventId) => {
       if (!eventId) return;
@@ -115,11 +122,16 @@ function createMedia({ pools, cipher, bus, log = console, opts = {} }) {
     statusOf: (programId) => liveState.statusOf(programId),
     isProgramLive: (programId) => liveState.isProgramLive(programId),
     deviceStatus: (code) => liveState.deviceStatus(code),
+    cameraStatus: (trackId) => liveState.cameraStatus(trackId),
     onChange(fn) {
       liveListeners.add(fn);
       return () => liveListeners.delete(fn);
     },
   });
+
+  // ---- サーバ合成（16）----
+  //   removeParticipant: 合成キーを替えたとき、前の合成プログラムを部屋から外す
+  const compose = createCompose({ sq, registry, liveState, live, bus, log, removeParticipant, opts: opts.compose || {} });
 
   // ---- 中継サーバ ----
   /** トークンを出せるサーバ（無い・停止・Secret を復号できないなら MEDIA_SERVER_UNAVAILABLE） */
@@ -154,9 +166,36 @@ function createMedia({ pools, cipher, bus, log = console, opts = {} }) {
     // 中継サーバへの応答は待たせない（外すのは別の依頼。失敗は記録だけ）
     const check = checkDeviceJoin(server, ev)
       .catch((e) => log.error(`[device] NanoKVM の部屋の入室を確かめられません: ${e.message}`))
+      .then(() => checkComposeJoin(server, ev))
+      .catch((e) => log.error(`[compose] 合成プログラムの入室を確かめられません: ${e.message}`))
       .finally(() => joinChecks.delete(check));
     joinChecks.add(check);
     return true;
+  }
+
+  /**
+   * 入室の知らせ（participant_joined）: 合成プログラムの identity（lt-compose-…）で入ってきた参加者を確かめる（16 §11）。
+   * 2026-12-06 の点検: 合成キーを発行し直しても・消しても、前のキーで受け取ったトークン（6 時間有効）で入り直せた。
+   * トークンに入れた合成キーの世代（参加者の metadata）が今のキーと違えば、部屋から外す（NanoKVM のキーと同じ考え方）。
+   * 世代の無いトークン（この確かめを入れる前に出したもの。6 時間で無くなる）は残す。
+   * @returns {Promise<boolean>} 外したか
+   */
+  async function checkComposeJoin(server, ev) {
+    if (!ev || ev.event !== 'participant_joined') return false;
+    const room = ev.room && ev.room.name;
+    const who = ev.participant;
+    if (!who || typeof who.identity !== 'string' || !who.identity.startsWith(rooms.composeIdentity('')) || !rooms.parseRoom(room)) return false;
+    const valid = (metadata) => {
+      const gen = tokens.keyGenerationOf(metadata);
+      if (!gen) return true;
+      const now = registry.get(server.id);
+      return !!now && gen === tokens.composeKeyGeneration(now.composeKeyHash);
+    };
+    if (valid(who.metadata)) return false;
+    // 見つけてから外すまでに、今のキーのトークンで入り直していたら残す
+    const removed = await removeParticipantUnless(server, room, who.identity, valid);
+    if (removed) log.warn(`[compose] 部屋 ${room} に入った合成プログラムを外しました（今の合成キーより前に出したトークン）`);
+    return removed;
   }
 
   const joinChecks = new Set(); // 進行中の入室の確かめ
@@ -221,16 +260,29 @@ function createMedia({ pools, cipher, bus, log = console, opts = {} }) {
     return { ...got, server: await usableServer(got.source.serverId) };
   }
 
+  /**
+   * トラックの演者映像の接続情報（14 §10.2）。使わないトラックは null。
+   * 載せる中継サーバが決まらない・使えないときは MEDIA_SERVER_UNAVAILABLE。
+   * @returns {Promise<{server, source, track}|null>}
+   */
+  async function cameraTarget(q, trackId) {
+    const got = await sources.trackCamera(q, trackId);
+    if (!got) return null;
+    return { ...got, server: await usableServer(got.source.serverId) };
+  }
+
   /** 一括プレビュー（トラック）。需要を延ばし、タイルと中継サーバごとの接続情報を返す */
   async function multiview(q, track) {
     demand.touch(track.id);
     const progs = await sources.trackSources(q, track.id);
     const kvms = await sources.eventNanoKvms(q, track.event_id);
+    const cam = await sources.trackCamera(q, track.id); // 演者映像（使わないトラックは null。14 §8.2）
     if (!registry.list().length) await registry.reload().catch(() => {});
     if (!registry.list().some((s) => s.ready && s.hasPreviewKey)) {
       throw new ApiError(503, 'PREVIEW_UNCONFIGURED', 'プレビュー変換が設定されていません（中継サーバの変換キー）');
     }
-    const serverIds = [...new Set([...progs.map((x) => x.source.serverId), ...kvms.map((d) => d.serverId)])];
+    const serverIds = [...new Set([...progs.map((x) => x.source.serverId), ...kvms.map((d) => d.serverId),
+      ...(cam && cam.source.serverId ? [cam.source.serverId] : [])])];
     const servers = [];
     for (const id of serverIds) {
       const s = await registry.find(id);
@@ -248,6 +300,11 @@ function createMedia({ pools, cipher, bus, log = console, opts = {} }) {
         live: liveOf(source), preview: covered.has(source.serverId),
       })),
       devices: kvms.map((d) => ({ id: d.id, sourceId: d.sourceId, name: d.name, live: liveOf(d), preview: covered.has(d.serverId) })),
+      camera: cam ? {
+        sourceId: cam.source.sourceId, sourceKind: cam.source.kind, label: cam.source.label,
+        live: !!cam.source.serverId && liveOf(cam.source), preview: covered.has(cam.source.serverId),
+        cut: !!(cam.track.camera_cut_enabled && cam.track.camera_cut),
+      } : null,
       servers: servers.map((s) => ({ url: s.wsUrl, room, token: tokens.previewToken(s, room, 'multiview') })),
     };
   }
@@ -259,7 +316,9 @@ function createMedia({ pools, cipher, bus, log = console, opts = {} }) {
     for (const trackId of demand.active()) {
       const t = (await sq('SELECT id, event_id FROM tracks WHERE id = $1', [trackId])).rows[0];
       if (!t) continue;
-      const list = [...(await sources.trackSources(sq, trackId)).map((x) => x.source), ...(await sources.eventNanoKvms(sq, t.event_id))];
+      const cam = await sources.trackCamera(sq, trackId); // 演者映像（14 §10.4。変換プログラムは識別子ごとにそのまま変換する）
+      const list = [...(await sources.trackSources(sq, trackId)).map((x) => x.source), ...(await sources.eventNanoKvms(sq, t.event_id)),
+        ...(cam ? [cam.source] : [])];
       const mine = list.filter((s) => s.serverId === server.id);
       if (!mine.length) continue; // このサーバに載っているソースが無いトラックは、このサーバの仕事ではない
       const seen = new Set();
@@ -289,9 +348,11 @@ function createMedia({ pools, cipher, bus, log = console, opts = {} }) {
     sync,
     demand,
     live,
+    compose,
     publishAudio,
     usableServer,
     programTarget,
+    cameraTarget,
     multiview,
     previewJobs,
     webhook,
@@ -321,10 +382,12 @@ function createMedia({ pools, cipher, bus, log = console, opts = {} }) {
         log.error(`[media] 中継サーバの台帳を読めません: ${e.message}`);
       }
       sync.start();
+      compose.start();
     },
     stop() {
       if (bus) bus.off('media_servers.changed', onChanged);
       sync.stop();
+      compose.stop();
     },
   };
 }

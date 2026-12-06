@@ -99,6 +99,41 @@ function parseHostReport(raw) {
   return out;
 }
 
+/**
+ * 合成プログラム（サーバ合成。16）が載せてくる GPU の報告を確かめる（範囲の外・形の違うものは、報告ごと捨てる）。07 §18.5
+ * @returns {{name: string|null, util: number, enc: number|null, dec: number|null, memUsed: number|null, memTotal: number|null,
+ *            temp: number|null, sessions: number|null}|null}
+ */
+function parseGpuReport(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const has = (k) => raw[k] !== undefined && raw[k] !== null;
+  if (!between(raw.util, 0, 100)) return null;
+  const out = { name: null, util: round1(raw.util), enc: null, dec: null, memUsed: null, memTotal: null, temp: null, sessions: null };
+  for (const k of ['enc', 'dec']) {
+    if (!has(k)) continue;
+    if (!between(raw[k], 0, 100)) return null;
+    out[k] = round1(raw[k]);
+  }
+  if (has('memTotal') || has('memUsed')) {
+    if (!between(raw.memTotal, 1, 2 ** 50) || !between(raw.memUsed, 0, raw.memTotal)) return null;
+    out.memTotal = Math.round(raw.memTotal);
+    out.memUsed = Math.round(raw.memUsed);
+  }
+  if (has('temp')) {
+    if (!between(raw.temp, 0, 200)) return null;
+    out.temp = Math.round(raw.temp);
+  }
+  if (has('sessions')) {
+    if (!Number.isInteger(raw.sessions) || !between(raw.sessions, 0, 10000)) return null;
+    out.sessions = raw.sessions;
+  }
+  if (has('name')) {
+    if (typeof raw.name !== 'string' || !/^[\x20-\x7e]{1,64}$/.test(raw.name)) return null;
+    out.name = raw.name;
+  }
+  return out;
+}
+
 const usedPct = (total, available) => (total > 0 ? round1(((total - available) / total) * 100) : null);
 const settle = (promise, ms) => new Promise((resolve) => {
   const timer = setTimeout(() => resolve(null), ms);
@@ -118,7 +153,7 @@ function createMetrics({
   registry, health = () => ({ up: null, failures: 0 }), liveCount = () => 0, countRooms = null,
   connections = () => ({ total: 0, user: 0, guest: 0, device: 0 }),
   os: osImpl = nodeOs, proc = process, readFile = (p) => fs.readFileSync(p, 'utf8'), now = Date.now,
-  stepMs = STEP_MS, windowMs = WINDOW_MS, hostStaleMs = HOST_STALE_MS, roomsTimeoutMs = ROOMS_TIMEOUT_MS, log = console,
+  stepMs = STEP_MS, windowMs = WINDOW_MS, hostStaleMs = HOST_STALE_MS, gpuStaleMs = 30000, roomsTimeoutMs = ROOMS_TIMEOUT_MS, log = console,
 }) {
   const step = stepMs > 0 ? stepMs : STEP_MS;
   const size = Math.max(Math.round(windowMs / step), 1);
@@ -133,11 +168,14 @@ function createMetrics({
 
   const entry = (id) => {
     if (!servers.has(id)) {
-      servers.set(id, { series: createSeries(['cpu', 'mem', 'rx', 'tx', 'conns'], size), host: null, current: emptyServer() });
+      servers.set(id, { series: createSeries(['cpu', 'mem', 'rx', 'tx', 'conns', 'gpu', 'gpuEnc'], size), host: null, gpu: null, current: emptyServer() });
     }
     return servers.get(id);
   };
-  const emptyServer = () => ({ cpu: null, mem: null, memTotal: null, memAvailable: null, rx: null, tx: null, conns: null, rooms: null });
+  const emptyServer = () => ({
+    cpu: null, mem: null, memTotal: null, memAvailable: null, rx: null, tx: null, conns: null, rooms: null,
+    gpu: null, gpuEnc: null, gpuDec: null, gpuMemUsed: null, gpuMemTotal: null, gpuTemp: null, gpuSessions: null,
+  });
 
   function sampleLt(at) {
     const cpu = cpuTimes(osImpl);
@@ -174,7 +212,15 @@ function createMetrics({
       const e = entry(s.id);
       const host = e.host && at - e.host.at <= hostStaleMs ? e.host.data : null;
       const rooms = counts[i] && isNum(counts[i].participants) ? counts[i] : null;
+      const gpu = e.gpu && at - e.gpu.at <= gpuStaleMs ? e.gpu.data : null; // GPU（合成プログラムの報告。07 §18.5）
       e.current = {
+        gpu: gpu ? gpu.util : null,
+        gpuEnc: gpu ? gpu.enc : null,
+        gpuDec: gpu ? gpu.dec : null,
+        gpuMemUsed: gpu ? gpu.memUsed : null,
+        gpuMemTotal: gpu ? gpu.memTotal : null,
+        gpuTemp: gpu ? gpu.temp : null,
+        gpuSessions: gpu ? gpu.sessions : null,
         cpu: host ? host.cpu : null,
         mem: host && host.memTotal ? usedPct(host.memTotal, host.memAvailable) : null,
         memTotal: host ? host.memTotal : null,
@@ -221,6 +267,16 @@ function createMetrics({
       entry(serverId).host = { at: now(), data };
       return true;
     },
+    /**
+     * 合成プログラム（サーバ合成）の GPU の報告を覚える（最新の 1 件）。台帳に無いサーバ・形の違う報告は捨てる。
+     * @returns {boolean} 覚えたか
+     */
+    reportGpu(serverId, raw) {
+      const data = parseGpuReport(raw);
+      if (!data || !registry.list().some((s) => s.id === serverId)) return false;
+      entry(serverId).gpu = { at: now(), data };
+      return true;
+    },
     /** 画面へ返す形（GET /api/sys/metrics） */
     snapshot() {
       const at = now();
@@ -244,6 +300,8 @@ function createMetrics({
               cores: e.host ? e.host.data.cores : null,
               netIf: e.host ? e.host.data.netIf : null,
             },
+            // GPU（報告があったサーバだけ。無ければ null＝画面に出さない）
+            gpu: e.gpu ? { reporting: at - e.gpu.at <= gpuStaleMs, lastAt: e.gpu.at, name: e.gpu.data.name } : null,
             current: e.current,
             series: e.series.toJSON(),
           };
@@ -268,4 +326,4 @@ function createMetrics({
   };
 }
 
-module.exports = { createMetrics, parseHostReport, STEP_MS, WINDOW_MS };
+module.exports = { createMetrics, parseHostReport, parseGpuReport, STEP_MS, WINDOW_MS };

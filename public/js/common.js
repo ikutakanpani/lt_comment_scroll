@@ -90,6 +90,8 @@ export function standaloneIos() {
 //   ウィンドウの名前は、種類ごとの接頭辞とパスから作る（大文字小文字は区別しない）。
 export const TOOL_WINDOWS = Object.freeze({
   control: Object.freeze({ prefix: 'ltcs_ctl_', features: 'width=1280,height=860' }),
+  // 演者映像のカメラ入力（トラックごとに 1 つ。小さいウィンドウ。開いていれば前に出すだけ＝送出を切らない。14 §5.1）
+  camera: Object.freeze({ prefix: 'ltcs_cam_', features: 'width=420,height=520' }),
 });
 function toolWindow(kind) {
   const w = TOOL_WINDOWS[kind];
@@ -480,7 +482,8 @@ export function moreButton(items, label = '操作') {
 export const STREAM_QUALITY_PRESETS = [
   { value: 'lite', label: '軽量（1080p・3.5Mbps・24fps）', width: 1920, height: 1080, fps: 24, maxBitrate: 3_500_000 },
   { value: 'standard', label: '標準（1080p・6Mbps・24fps）', width: 1920, height: 1080, fps: 24, maxBitrate: 6_000_000 },
-  { value: 'high', label: '高画質（1080p・8Mbps・30fps）', width: 1920, height: 1080, fps: 30, maxBitrate: 8_000_000 },
+  // 高画質も 24fps（2026-12-07。利用者の指示。前は 30fps。コマ数を上げず、ビットレートだけ上げる）
+  { value: 'high', label: '高画質（1080p・8Mbps・24fps）', width: 1920, height: 1080, fps: 24, maxBitrate: 8_000_000 },
 ];
 export function streamQualityPreset(value) {
   return STREAM_QUALITY_PRESETS.find((p) => p.value === value) || STREAM_QUALITY_PRESETS[1];

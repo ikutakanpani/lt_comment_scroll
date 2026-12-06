@@ -1,7 +1,7 @@
 # v2 DB 設計（PostgreSQL）
 
 - status: approved
-- updated: 2026-12-04（ゲスト参加リンクの入口の組み合わせの列を足した（§4.7・§7。移行 0006。版は 6 になる）。`settings` に `commentAuthorId`（§4.3）。2026-12-01: セキュリティの点検（[../03_security/security_audit.md](../03_security/security_audit.md) §13.1.4）で直したことを反映: ltcs_system のプールを 2 つに分けた・空きを待つ上限（§5.1・§8）、Webhook の入室の確かめでの `devices` の読み取り（§5.1）。DDL・マイグレーションは変えていない（版は 5 のまま）。同日: 点検の結果に合わせて、前の節の古い記述を今の実装と後の決定にそろえた。`0002_step2.sql` は第 1 段階で適用済み（§2・§3・§4.2・§7）、`settings` の中身（§4.3）、ltcs_system を使ってよい場所（§5.1）、バックアップの回の決め方（§9.2）。DDL は変えていない。2026-11-30: W11 のバックアップ・掃除のタイマーの実装（§12）を反映）
+- updated: 2026-12-06（演者映像（演者 PIP・カメラ割込み）の列とトリガを足した（§4.8・§7。移行 0007。版は 7 になる。[14](14_presenter_camera.md)）。2026-12-04: ゲスト参加リンクの入口の組み合わせの列を足した（§4.7・§7。移行 0006。版は 6 になる）。`settings` に `commentAuthorId`（§4.3）。2026-12-01: セキュリティの点検（[../03_security/security_audit.md](../03_security/security_audit.md) §13.1.4）で直したことを反映: ltcs_system のプールを 2 つに分けた・空きを待つ上限（§5.1・§8）、Webhook の入室の確かめでの `devices` の読み取り（§5.1）。DDL・マイグレーションは変えていない（版は 5 のまま）。同日: 点検の結果に合わせて、前の節の古い記述を今の実装と後の決定にそろえた。`0002_step2.sql` は第 1 段階で適用済み（§2・§3・§4.2・§7）、`settings` の中身（§4.3）、ltcs_system を使ってよい場所（§5.1）、バックアップの回の決め方（§9.2）。DDL は変えていない。2026-11-30: W11 のバックアップ・掃除のタイマーの実装（§12）を反映）
 - related: [README.md](README.md) D-01・D-02・D-18、[04_roles_permissions.md](04_roles_permissions.md)、[10_migration_cutover.md](10_migration_cutover.md)
 
 ## 1. 選定と「強化」の中身
@@ -168,6 +168,7 @@ CREATE TABLE media_servers (
   api_key           text NOT NULL UNIQUE,                          -- Webhook の iss で引く
   api_secret_enc    bytea NOT NULL,
   preview_key_hash  bytea UNIQUE,                                  -- 縮小変換のサービスキー（sha256）
+  compose_key_hash  bytea UNIQUE,                                  -- サーバ合成の合成キー（sha256。あれば合成サーバ。0008。16 §9）
   fallback_url      text CHECK (fallback_url ~ '^wss://'),         -- 互換モードの受け口（任意）
   status            text NOT NULL DEFAULT 'active' CHECK (status IN ('active','draining','disabled')),
   max_live_programs int CHECK (max_live_programs > 0),             -- 同時配信の目安（超えると割当時に警告）
@@ -676,6 +677,80 @@ ALTER TABLE tenant_memberships ADD COLUMN guest_link_id uuid REFERENCES guest_li
 - 既にあるリンクは、既定の値（ゲスト参加だけ）になる＝今までと同じ動き。列を足すだけなので RLS・権限は 0001 のまま（どちらの表も、もともとテナントの文脈で読み書きできる）。
 - `tenant_memberships.guest_link_id` と `invite_id` は、申請し直すたびに、使った方だけを入れ、もう一方は空にする。
 
+### 4.8 演者映像（演者 PIP・カメラ割込み。`src/db/migrations/0007_presenter_camera.sql`。2026-12-06）
+
+```sql
+-- 演者映像（演者 PIP・カメラ割込み。2026-12-06。doc/v2/14_presenter_camera.md）。
+--   演者映像＝演者を写すカメラの映像。トラックごとに 1 つ。入力はブラウザのカメラ（browser）か、大会に括り付けた NanoKVM（device）。
+--   camera_pip_enabled / camera_cut_enabled : トラックの設定（使う・使わない。既定は使わない＝今までどおり）。
+--   camera_pip_x・y・w                      : 演者 PIP の左上の位置と幅（映像の枠に対する %）。高さは切り抜きの縦横比から決まる。
+--   camera_crop_x・y・w・h                  : 切り抜き（元の映像のうち出す四角形。%）。
+--   camera_cut                              : カメラ割込み中か（演目の映像の代わりに演者映像を出す）。
+--   deck_row2                               : Stream Deck の行 2 の役割（source＝入力ソース / camera_pip＝演者 PIP）。
+--   programs.camera_pip_visible             : 演者 PIP の表示（演目ごと。外部 PIP の overlay_visible と同じ持ち方）。
+ALTER TABLE tracks
+  ADD COLUMN camera_pip_enabled boolean NOT NULL DEFAULT false,
+  ADD COLUMN camera_cut_enabled boolean NOT NULL DEFAULT false,
+  ADD COLUMN camera_source_kind text NOT NULL DEFAULT 'browser' CHECK (camera_source_kind IN ('browser','device')),
+  ADD COLUMN camera_device_id   uuid,
+  ADD COLUMN camera_pip_x       real NOT NULL DEFAULT 5   CHECK (camera_pip_x BETWEEN 0 AND 100),
+  ADD COLUMN camera_pip_y       real NOT NULL DEFAULT 70  CHECK (camera_pip_y BETWEEN 0 AND 100),
+  ADD COLUMN camera_pip_w       real NOT NULL DEFAULT 25  CHECK (camera_pip_w > 0 AND camera_pip_w <= 100),
+  ADD COLUMN camera_crop_x      real NOT NULL DEFAULT 0   CHECK (camera_crop_x BETWEEN 0 AND 100),
+  ADD COLUMN camera_crop_y      real NOT NULL DEFAULT 0   CHECK (camera_crop_y BETWEEN 0 AND 100),
+  ADD COLUMN camera_crop_w      real NOT NULL DEFAULT 100 CHECK (camera_crop_w > 0 AND camera_crop_x + camera_crop_w <= 100.001),
+  ADD COLUMN camera_crop_h      real NOT NULL DEFAULT 100 CHECK (camera_crop_h > 0 AND camera_crop_y + camera_crop_h <= 100.001),
+  ADD COLUMN camera_cut         boolean NOT NULL DEFAULT false,
+  ADD COLUMN deck_row2          text NOT NULL DEFAULT 'source' CHECK (deck_row2 IN ('source','camera_pip')),
+  ADD CONSTRAINT tracks_camera_source CHECK ((camera_source_kind = 'device') = (camera_device_id IS NOT NULL)),
+  ADD CONSTRAINT tracks_camera_cut_enabled CHECK (camera_cut_enabled OR NOT camera_cut),
+  -- 大会に括り付けた入力だけ（括り付けを外すときは、下のトリガが先にブラウザのカメラへ戻す）
+  ADD CONSTRAINT tracks_camera_fk FOREIGN KEY (camera_device_id, event_id) REFERENCES device_event_bindings(device_id, event_id);
+
+ALTER TABLE programs ADD COLUMN camera_pip_visible boolean NOT NULL DEFAULT false;
+
+-- 1 台の NanoKVM を、同じ大会の 2 つのトラックの演者映像にはできない
+CREATE UNIQUE INDEX tracks_camera_device ON tracks(event_id, camera_device_id) WHERE camera_device_id IS NOT NULL;
+
+-- 入力デバイスを大会から外したら、演目の入力ソースは画面共有へ、トラックの演者映像はブラウザのカメラへ戻す
+CREATE OR REPLACE FUNCTION release_device_sources() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE programs SET source_kind = 'screen', source_device_id = NULL
+   WHERE event_id = OLD.event_id AND source_device_id = OLD.device_id;
+  UPDATE tracks SET camera_source_kind = 'browser', camera_device_id = NULL
+   WHERE event_id = OLD.event_id AND camera_device_id = OLD.device_id;
+  RETURN OLD;
+END $$;
+
+-- 用途を分ける: 演者映像に選んだ NanoKVM は、その大会の演目の入力ソースにできない。その逆もできない。
+--   同時の操作がすれ違わないよう、（大会・デバイス）ごとにトランザクションの間だけの番を取ってから確かめる。
+CREATE FUNCTION camera_device_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  dev uuid;
+BEGIN
+  IF TG_TABLE_NAME = 'tracks' THEN dev := NEW.camera_device_id; ELSE dev := NEW.source_device_id; END IF;
+  IF dev IS NULL THEN RETURN NEW; END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('ltcs/camera-device/' || NEW.event_id::text || '/' || dev::text, 0));
+  IF TG_TABLE_NAME = 'tracks' THEN
+    IF EXISTS (SELECT 1 FROM programs WHERE event_id = NEW.event_id AND source_device_id = dev) THEN
+      RAISE EXCEPTION 'device is used as a program source' USING ERRCODE = 'check_violation', CONSTRAINT = 'camera_device_in_use';
+    END IF;
+  ELSIF EXISTS (SELECT 1 FROM tracks WHERE event_id = NEW.event_id AND camera_device_id = dev) THEN
+    RAISE EXCEPTION 'device is used as a presenter camera' USING ERRCODE = 'check_violation', CONSTRAINT = 'source_device_is_camera';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER t_track_camera_device BEFORE INSERT OR UPDATE OF camera_device_id ON tracks
+  FOR EACH ROW EXECUTE FUNCTION camera_device_guard();
+CREATE TRIGGER t_program_source_camera BEFORE INSERT OR UPDATE OF source_device_id ON programs
+  FOR EACH ROW EXECUTE FUNCTION camera_device_guard();
+```
+
+- 既にあるトラック・演目は、既定の値（使わない・表示しない）になる＝今までと同じ動き。列とトリガを足すだけなので RLS・権限は 0001 のまま。
+- `release_device_sources`（0001 のトリガの関数）を置き換えて、括り付けの解除・デバイスの削除のときに、トラックの演者映像の入力もブラウザのカメラへ戻す（外部キー `tracks_camera_fk` が残って止まらないように）。
+- 用途の重なり（演者映像に選んだ NanoKVM を演目の入力ソースにしない・その逆）は、アプリ（`src/domain/camera.js`・`operate.js`）が確かめ、トリガ `camera_device_guard` でも断る（制約名 `camera_device_in_use`・`source_device_is_camera`）。同時の操作は、（大会・デバイス）ごとのトランザクションの間だけの番（`pg_advisory_xact_lock`）で順に通す。
+- どちらも「使わない」にしたトラックは、アプリが入力をブラウザのカメラへ戻す（NanoKVM を押さえたままにしない。[14](14_presenter_camera.md) §4）。
+
 ## 5. テナント分離（RLS）と DB のロール
 
 ### 5.1 ロール（DB の初期設定。スーパーユーザが 1 回だけ実行）
@@ -862,7 +937,7 @@ CREATE TRIGGER t_audit_append BEFORE UPDATE OR DELETE ON audit_logs
 
 ## 7. マイグレーション
 
-- ファイル: `src/db/migrations/NNNN_名前.sql`（4 桁の連番）。`ltcs migrate` が ltcs_owner で番号順に、1 ファイル＝ 1 トランザクションで適用する。最初の形は `0001_init.sql`、第 2 段階の機能が使う表は `0002_step2.sql`（表の追加だけ。§4.2）、利用開始の後の追加は `0003_track_viewer_video.sql`（§4.4）・`0004_sso_providers.sql`（§4.5）・`0005_program_presenter_edit.sql`（§4.6）・`0006_guest_link_account.sql`（§4.7。2026-12-04）。**0001〜0005 はどれも第 1 段階で適用済み**（0001・0002 は切替のとき、0003〜0005 はその後の配置で流した。どれも 2026-11-30。[10](10_migration_cutover.md) §10）。0006 は 2026-12-04 01:07 の配置で流した（**今の版は 6**。[10](10_migration_cutover.md) §10.23）。0002 は表を先に用意しただけで、機能は第 2 段階。これから表や列を足すときは、新しい番号（0007 以降）のファイルにする。
+- ファイル: `src/db/migrations/NNNN_名前.sql`（4 桁の連番）。`ltcs migrate` が ltcs_owner で番号順に、1 ファイル＝ 1 トランザクションで適用する。最初の形は `0001_init.sql`、第 2 段階の機能が使う表は `0002_step2.sql`（表の追加だけ。§4.2）、利用開始の後の追加は `0003_track_viewer_video.sql`（§4.4）・`0004_sso_providers.sql`（§4.5）・`0005_program_presenter_edit.sql`（§4.6）・`0006_guest_link_account.sql`（§4.7。2026-12-04）・`0007_presenter_camera.sql`（§4.8。2026-12-06）。**0001〜0005 はどれも第 1 段階で適用済み**（0001・0002 は切替のとき、0003〜0005 はその後の配置で流した。どれも 2026-11-30。[10](10_migration_cutover.md) §10）。0006 は 2026-12-04 01:07 の配置で流した（**今の版は 6**。[10](10_migration_cutover.md) §10.23）。0002 は表を先に用意しただけで、機能は第 2 段階。これから表や列を足すときは、新しい番号（0007 以降）のファイルにする。
 - 記録: `schema_migrations (version int PRIMARY KEY, name text, checksum text, applied_at timestamptz)`。**適用済みのファイルの内容が変わっていたら（チェックサム不一致）止める**（適用済みのファイルは直さず、新しい番号で直す）。
 - 起動時: アプリは DB の版がコードの期待と一致するかだけを確かめ、ずれていれば起動しない（自動で DDL を流さない）。実装: `src/db/migrate.js` の `assertSchemaCurrent`（`src/server.js` が ltcs_system で呼ぶ。`ltcs migrate` が `schema_migrations` の読み取りを ltcs_system に許す。アプリは読むだけだが、`schema_migrations` は 0001 より先に作るので、§5.2 の一括の付与（`ALL TABLES`）がこの表にも効き、ltcs_system は書き込みの権限も持つ。ltcs_system はもともと全部の表に書けるロールである。§5.1）。
 - 前進だけ（down は書かない）。戻すときはバックアップから復元する（§9）。適用の前には必ず `ltcs backup --label before-migrate` を取る（更新の手順に入れてある。[13](13_setup.md) §12）。

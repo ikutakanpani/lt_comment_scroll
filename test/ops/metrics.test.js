@@ -111,7 +111,12 @@ test('採取: 中継サーバの接続数（参加者の数）と機械の報告
   const [a, b, c] = s.mediaServers;
   assert.deepEqual([a.name, a.status, a.up, a.live], ['SFU-A', 'active', true, 2]);
   assert.deepEqual(a.host, { reporting: true, lastAt: at, cores: 4, netIf: 'eth0' });
-  assert.deepEqual(a.current, { cpu: 12.3, mem: 25, memTotal: 8 * GIB, memAvailable: 6 * GIB, rx: 1_000_000, tx: 9_000_000, conns: 41, rooms: 3 });
+  assert.deepEqual(a.current, {
+    cpu: 12.3, mem: 25, memTotal: 8 * GIB, memAvailable: 6 * GIB, rx: 1_000_000, tx: 9_000_000, conns: 41, rooms: 3,
+    // GPU（合成プログラムの報告。§18.5）は、報告が無ければ値なし
+    gpu: null, gpuEnc: null, gpuDec: null, gpuMemUsed: null, gpuMemTotal: null, gpuTemp: null, gpuSessions: null,
+  });
+  assert.equal(a.gpu, null);
   assert.deepEqual(b.current.conns, null);
   assert.deepEqual([b.host.reporting, b.host.lastAt, c.current.conns], [false, null, null]);
   // 報告が 15 秒より古くなったら「報告なし」。線は値なしで続ける

@@ -1,0 +1,21 @@
+# LiveKit（中継サーバ）。設定: /etc/livekit/livekit.yaml
+[Unit]
+Description=LiveKit server (media relay)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=livekit
+Group=livekit
+ExecStart=/usr/local/bin/livekit-server --config /etc/livekit/livekit.yaml
+Restart=always
+RestartSec=2
+LimitNOFILE=500000
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

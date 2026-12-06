@@ -148,6 +148,26 @@ test('Stream Deck: 盤面・演目の切替・PIP・入力ソース・参加 QR�
   }
 });
 
+test('Stream Deck: ダイヤルを続けて回すと、外部 PIP も応答を待たずに次の値から進む。回数の制限で断られた分があっても、最後の位置は少し後に送り直されて残る', async () => {
+  // 2026-12-06 の点検: 同じ瞬間に 9 通以上届くと、後ろは RATE_LIMITED（同時に処理するのは 8 つまで）で、最後の位置が失われたままになった。
+  // 外部 PIP は、応答の前に回した分が数えられなかった（演者 PIP は数えていた）
+  const socket = await socketOf(env, admin.client, sockets); // この試験だけの接続（接続ごとの回数の制限を、ほかの試験と分ける）
+  const surface = fakeSurface();
+  const c = createController({ surface, socket, api: apiOf(admin.client), ctx, eventId: ev.eventId, trackId: ev.trackId });
+  await c.start();
+  try {
+    const x0 = (await track()).overlay_x;
+    for (let i = 0; i < 12; i += 1) surface.input({ type: 'rotate', index: 0, value: 1 });
+    assert.equal(c.state.overlay.x, x0 + 12, '手元の値は、応答を待たずに進める');
+    await until(async () => (await track()).overlay_x === x0 + 12, { msg: '最後の位置（断られた分は、最新の値だけ送り直す）' });
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal((await track()).overlay_x, x0 + 12);
+    assert.equal(c.state.overlay.x, x0 + 12);
+  } finally {
+    c.stop();
+  }
+});
+
 test('Stream Deck: 進行の権限が無い人の操作は通らず、細長液晶に理由を出す', async () => {
   const socket = await socketOf(env, member.client, sockets);
   const surface = fakeSurface();

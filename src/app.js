@@ -100,6 +100,7 @@ function createApp(deps) {
   // PIP の画像（メモリ）。Socket（realtime/index.js）と W8 の受け取りにも同じものを渡す
   const overlayImages = deps.overlayImages || createOverlayImages({ totalMaxBytes: cfg.overlay && cfg.overlay.totalMaxBytes });
   app.locals.overlayImages = overlayImages;
+  if (media.compose) media.compose.setOverlayImages(overlayImages); // サーバ合成が外部 PIP の画像を渡す（16 §6.2）
   // テナントの削除（CLI は別のプロセスで行を消すので、知らせを受けてこのプロセスのメモリの画像を消す。
   // 2026-12-01 の点検の指摘: 消したテナントのデバイスの画像が、再起動まで残った）
   if (deps.bus) deps.bus.on('tenant.deleted', ({ tenantId } = {}) => { overlayImages.removeTenant(tenantId); });

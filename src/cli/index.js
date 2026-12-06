@@ -32,7 +32,7 @@ const USAGE = `使い方: sudo ltcs <コマンド>
   session revoke <ユーザ>                             その人の全セッションを失効
   media-server add --name <名前> --url <wss://…> --api-key <key> [--api-url <https://…>]
                    [--fallback-url <wss://…>] [--max-live N] [--note …]   （API Secret は入力を求める）
-  media-server list | test <名前|ID> | allow <名前|ID> --tenant <slug> [--default] | preview-key <名前|ID>
+  media-server list | test <名前|ID> | allow <名前|ID> --tenant <slug> [--default] | preview-key <名前|ID> | compose-key <名前|ID>
   backup [--label <名前>]                            すぐにバックアップを取る（名前なしは最新のものを取り直す。
                                                      名前付きはデプロイ前などの手動の分。postgres ユーザで動かす）
   purge [--dry-run]                                  期限切れのデータを消す（毎日のタイマー）

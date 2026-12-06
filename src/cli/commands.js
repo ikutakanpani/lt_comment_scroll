@@ -328,6 +328,21 @@ C['media-server test'] = async (ctx, args) => {
   return 0;
 };
 
+// 合成プログラム（サーバ合成。16 §6.1）のキー。表示は 1 回だけ（前のキーは無効になる）。合成サーバの合成プログラムの設定に書く
+C['media-server compose-key'] = async (ctx, args) => {
+  const { positionals } = parse(args, {}, { positionals: 1 });
+  const out = await ctx.tx(async (q) => {
+    const s = await serverByRef(q, positionals[0]);
+    const r = await media.issueComposeKey(q, s.id);
+    await record(q, { actor: ctx.actor, action: 'media_server.compose_key', targetType: 'media_server', targetId: s.id, details: { name: s.name } });
+    await publish(q, 'media_servers.changed', {});
+    return { s, key: r.key };
+  });
+  ctx.out(`合成キーを発行しました: ${out.s.name}（前のキーは無効です。この表示は 1 回だけ）`);
+  ctx.out(out.key);
+  return 0;
+};
+
 // 縮小変換（一括プレビュー）のサービスキー。表示は 1 回だけ（前のキーは無効になる）。中継サーバの変換プログラムの設定に書く
 C['media-server preview-key'] = async (ctx, args) => {
   const { positionals } = parse(args, {}, { positionals: 1 });

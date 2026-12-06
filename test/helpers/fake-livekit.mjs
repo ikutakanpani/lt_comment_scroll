@@ -4,7 +4,7 @@ export const RoomEvent = Object.freeze({
 });
 export const Track = Object.freeze({
   Kind: { Video: 'video', Audio: 'audio' },
-  Source: { ScreenShare: 'screen_share', ScreenShareAudio: 'screen_share_audio' },
+  Source: { ScreenShare: 'screen_share', ScreenShareAudio: 'screen_share_audio', Camera: 'camera' },
 });
 export const DisconnectReason = Object.freeze({ DUPLICATE_IDENTITY: 2 });
 

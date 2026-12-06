@@ -1,0 +1,18 @@
+{
+  "name": "lt-stage-compositor",
+  "version": "0.1.0",
+  "private": true,
+  "description": "会場ディスプレイの映像をサーバで重ねる検証用プログラム（doc/v2/15_server_compose_test.md）",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=20.6" },
+  "scripts": {
+    "start": "node --env-file=.env index.mjs",
+    "selftest": "node --env-file=.env selftest.mjs"
+  },
+  "dependencies": {
+    "@livekit/rtc-node": "1.2.3",
+    "@napi-rs/canvas": "^1.2.1",
+    "socket.io-client": "^4.8.4"
+  }
+}

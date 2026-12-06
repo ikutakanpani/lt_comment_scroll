@@ -66,7 +66,11 @@ async function setSource(q, { programId, kind, deviceId }) {
   try {
     return (await q("UPDATE programs SET source_kind = 'device', source_device_id = $2 WHERE id = $1 RETURNING *", [p.id, deviceId])).rows[0];
   } catch (e) {
-    return mapPgError(e, { foreign: 'この大会に括り付けたデバイスではありません' });
+    return mapPgError(e, {
+      foreign: 'この大会に括り付けたデバイスではありません',
+      // 用途を分ける（14 §5.2）: 演者映像に選んだ NanoKVM は、演目の入力ソースにできない
+      source_device_is_camera: 'この NanoKVM は演者映像に使われています（演目の入力ソースには選べません）',
+    });
   }
 }
 

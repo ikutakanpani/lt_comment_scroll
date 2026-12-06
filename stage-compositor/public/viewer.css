@@ -1,0 +1,15 @@
+/* 確認用ページ（完成映像＋流れるコメント＋数字）。会場モニターの見え方は LT の style.css のまま */
+html, body { margin: 0; height: 100%; background: #000; }
+.live-root { position: fixed; inset: 0; }
+.live-stage { position: absolute; inset: 0; }
+.sc-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+.sc-panel {
+  position: fixed; left: 8px; bottom: 8px; z-index: 20; max-width: min(560px, calc(100vw - 16px));
+  padding: 8px 10px; border-radius: 8px; background: rgba(10, 14, 20, 0.82); color: #e8edf2;
+  font: 13px/1.5 system-ui, sans-serif;
+}
+.sc-panel.hidden { display: none; }
+.sc-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 6px; }
+.sc-row input[type="text"] { flex: 1; min-width: 160px; padding: 4px 6px; }
+.sc-row select, .sc-row button { padding: 3px 8px; }
+.sc-stats { margin: 0; white-space: pre-wrap; font: 12px/1.45 ui-monospace, monospace; }

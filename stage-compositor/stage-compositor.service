@@ -1,0 +1,38 @@
+# LT サーバ合成の合成プログラム（合成サーバ＝GPU を載せた中継サーバ）。置き場所: /etc/systemd/system/stage-compositor.service
+# 仕様: doc/v2/16_server_compose.md §8、導入: README.md「本番（合成サーバ）での導入」
+[Unit]
+Description=LT stage compositor (server compose)
+After=network-online.target livekit-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+# GPU のデバイス（/dev/nvidia*）を、グループにだけ読ませている機械のため
+SupplementaryGroups=video
+WorkingDirectory=/opt/lt-stage-compositor
+EnvironmentFile=/etc/lt-stage-compositor.env
+# SDK のログをデバッグ出力にしない
+Environment=NODE_ENV=production
+# GPU のデバイス（/dev/nvidia-uvm など）を先に作っておく（このサービスは特権を持たないので、自分では作れない。
+# 無いと GPU の符号化が使えず、ソフトウェアの符号化になる）。nvidia-modprobe が無い機械では、何もしないで先へ進む
+ExecStartPre=-+/usr/bin/nvidia-modprobe -u -c=0
+ExecStart=/usr/bin/node index.mjs
+# 落ちたら起動し直す（常駐。終了コードが 0 でも）。ただし設定の不足（終了コード 78。COMPOSE_KEY が空のままなら 2）では
+# 起動し直さない（繰り返しを避ける）
+Restart=always
+RestartSec=3
+RestartPreventExitStatus=78 2
+# 止めるとき: 合成と符号化（子プロセス）を止め終えるのを待つ。合図（SIGTERM）は親にだけ送る（親が子を止める。子にも同時に
+# 送ると、親が「符号化のプロセスが止まりました。起動し直します」と記録してしまう）。残った子は、そのあとで止められる
+TimeoutStopSec=15
+KillMode=mixed
+# メモリの上限（ふつうは 0.3〜0.4 GB。増え続けて 3.4 GB に達したことがある）。同じ機械の中継サーバを守る: 越えたら止められ、起動し直される
+MemoryMax=3G
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

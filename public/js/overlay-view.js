@@ -22,6 +22,7 @@ export function createOverlay(stageEl) {
 
   let st = null;          // サーバからの overlay 状態 { hasImage, version, x,y,w,h, imageUrl }
   let roomVisible = false; // 現在の演目の表示可否
+  let suppressed = false;  // サーバ合成の間は端末で重ねない（完成映像に入っている。16 §7.1）
 
   // ステージ内に収まる最大の 16:9 枠を算出して frame を中央配置（contain 相当）。
   function layout() {
@@ -37,7 +38,7 @@ export function createOverlay(stageEl) {
   }
 
   function render() {
-    const show = !!(st && st.hasImage && roomVisible);
+    const show = !!(st && st.hasImage && roomVisible && !suppressed);
     wrap.classList.toggle('hidden', !show);
     if (!show) return;
     if (img.getAttribute('src') !== st.imageUrl) img.src = st.imageUrl;
@@ -55,6 +56,8 @@ export function createOverlay(stageEl) {
     update(next) { st = next; render(); },
     // 演目切替・overlay:visible を受けたとき
     setRoomVisible(v) { roomVisible = !!v; render(); },
+    // サーバ合成の間は出さない（戻ったら、いまの状態で出す）
+    setSuppressed(v) { suppressed = !!v; render(); },
     // 待機・部屋削除時
     clear() { st = null; roomVisible = false; render(); },
   };

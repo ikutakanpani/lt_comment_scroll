@@ -13,6 +13,7 @@ import {
   makeThemeToggle, moreButton, navigate, pageContext, REACTIONS, SITE_NAME,
 } from './common.js';
 import { createStageVideo } from './livekitView.js';
+import { cameraKey, createCameraPip, cutActive } from './camera-view.js';
 import { createDanmaku, pushReflow } from './danmaku.js';
 import { createOverlay } from './overlay-view.js';
 import { createProjection } from './projection.js';
@@ -25,6 +26,11 @@ const state = {
   socket: null, currentId: null, program: null, me: { author: null, canPost: false, canReact: false },
   comments: new Map(), mine: new Map(),
   videoKey: null, seq: 0, switched: false, videoLive: false,
+  // 演者映像（14。トラック視聴だけ）: camera＝状態（track:join・camera:update）、cameraRoomId＝割込みでつないだ部屋
+  camera: null, cameraRoomId: null, trackId: null,
+  // サーバ合成（16 §7.1。会場モニター live.js と同じ）: stageRoomId＝完成映像の部屋、underKey＝表に出した端末合成の絵、
+  // composeCheck・composeSeq＝入り直しで「サーバ合成でない」と言われたときの、少し後の確かめ直し
+  stageRoomId: null, underKey: null, composeCheck: null, composeSeq: 0,
   follow: true, // コメント欄の一番下を見ている（新着に追従する。v1 と同じ）
   // 一般参加者への映像の公開（07 §17）: trackVideo＝トラックの実効の値、canOperate＝運営（OFF でも見られる）、
   // videoOpen＝この人が映像を見られるか（大会の中身を読むまでは映像の枠を出さない）、userHidden＝「映像を隠す」
@@ -61,7 +67,12 @@ const video = ctx && ctx.track ? createStageVideo($('w-stage'), {
   },
   // 表示中の映像が切れた（中継サーバの再起動・回線断）: 少し待って取り直す
   onDisconnected: () => scheduleVideoRetry(),
+  // 表に出している部屋が替わった: PIP を重ねるかを、表の絵に合わせる
+  onShown: () => onVideoShown(),
 }) : null;
+// 演者 PIP（演者のカメラの映像を小さく重ねる。外部 PIP の下。会場モニターと同じ。14 §6）
+const cameraPip = ctx && ctx.track
+  ? createCameraPip($('w-stage'), { fetchToken: () => fetchViewToken({ trackId: state.trackId, kind: 'camera' }) }) : null;
 // PIP（外部のオーバーレイ画像）と投影（固定表示・一覧）。会場モニターと同じ重ね方（live.js。2026-12-01 の点検で足した）
 const overlay = ctx && ctx.track ? createOverlay($('w-stage')) : null;
 const projection = ctx && ctx.track ? createProjection($('w-stage')) : null;
@@ -383,22 +394,120 @@ async function remove(c) {
 // ===== 映像 =====
 // force: 同じ演目・同じソースでも視聴のトークンを取り直す（配信が始まったのに映像が無いとき。中継サーバが付け替えられて
 // いれば新しいサーバへつなぎ直す。同じ部屋ならつなぎ直さない。07 §4。会場モニター live.js と同じ）
+// カメラ割込み（14 §7）: 割込み中は、演目の映像の代わりに演者映像を出す（会場モニターと同じ。映像が届くまでは今の映像のまま）
+const cutOn = () => !!(ctx && ctx.track) && cutActive(state.camera);
+const cameraShown = () => !!video && !!state.cameraRoomId && video.currentId() === state.cameraRoomId;
+const programKey = (p) => (p ? `${p.id}:${p.sourceKind}:${p.sourceDeviceId || ''}` : null);
+// サーバ合成のトラックでは、外部 PIP も演者 PIP も端末では重ねない（完成映像に入っている。演目がまだ決まっていない間も、先につなぎに行かない）。
+// ただし、端末合成の絵が表に出ている間（完成映像へ移る途中）は残し、完成映像が表に出てから消す（2026-12-06 の点検。live.js と同じ）
+const stageShown = () => !!video && !!state.stageRoomId && video.currentId() === state.stageRoomId;
+const stageOnly = () => !!(ctx && ctx.track) && !!state.compose && (stageShown() || !video || !video.currentId());
+function applyStageSuppress() {
+  if (overlay) overlay.setSuppressed(stageOnly());
+  if (cameraPip && state.videoOpen) cameraPip.setSuppressed(cutOn() || stageOnly());
+}
+function onVideoShown() {
+  applyStageSuppress();
+  if (!stageShown()) return;
+  state.cameraRoomId = null;
+  if (state.compose) state.videoKey = `stage:${state.trackId}|`; // 完成映像が表に出た（以後、演目が替わっても映像は取り直さない）
+}
+// 入り直しで「サーバ合成でない」と言われたが、完成映像は流れている（LT の起動の直後など）: すぐには外さず、少し後に確かめる
+// （完成映像の視聴が通ればそのまま、断られたら端末合成へ戻る。live.js と同じ。16 §7.1）
+const STAGE_RECHECK_MS = 3000;
+function recheckStage() {
+  clearTimeout(state.composeCheck);
+  const my = ++state.composeSeq;
+  state.composeCheck = setTimeout(async () => {
+    if (my !== state.composeSeq || !state.compose) return;
+    try {
+      await fetchViewToken({ trackId: state.trackId, kind: 'stage' });
+    } catch (e) {
+      if (my !== state.composeSeq || !state.compose) return;
+      if (['CONFLICT', 'VIDEO_CLOSED', 'FORBIDDEN', 'NOT_FOUND'].includes(e.code)) {
+        state.compose = false;
+        showVideo(state.program, { force: true });
+      } else recheckStage(); // 一時的な失敗: もう一度確かめる
+    }
+  }, STAGE_RECHECK_MS);
+}
+function setCompose(active) {
+  clearTimeout(state.composeCheck);
+  state.composeSeq++;
+  state.compose = active;
+}
+// サーバ合成で映すか（トラックの視聴ページだけ。映すものがあるとき。16 §7.1）
+const composedFor = (program) => !!(ctx && ctx.track) && !!state.compose && !!state.trackId && (!!program || cutOn());
 async function showVideo(program, { force = false } = {}) {
   if (!video || !state.videoOpen) return;
-  const key = program ? `${program.id}:${program.sourceKind}:${program.sourceDeviceId || ''}` : null;
+  const stage = composedFor(program);
+  applyStageSuppress();
+  if (stage) {
+    // 完成映像（＋まだ表に出ていなければ、その下の端末合成の絵）
+    const key = `stage:${state.trackId}|${stageShown() ? '' : (programKey(program) || '')}`;
+    if (key === state.videoKey && !force) return;
+    state.videoKey = key;
+    const my = ++state.seq;
+    clearTimeout(state.videoRetry);
+    $('w-wait').textContent = '配信開始をお待ちください';
+    try {
+      // 端末合成の絵を出したまま完成映像を待っている間に、演目・入力ソースが替わった: 下の絵も合わせる
+      const under = programKey(program);
+      if (program && video.currentId() && !stageShown() && state.underKey !== under && !(cutOn() && cameraShown())) {
+        const p = await fetchViewToken({ programId: program.id });
+        if (my !== state.seq) return;
+        await video.show(`${p.url}|${p.room}`, p.url, p.token);
+        if (my !== state.seq) return;
+        state.underKey = under;
+      }
+      const t = await fetchViewToken({ trackId: state.trackId, kind: 'stage' });
+      if (my !== state.seq) return;
+      state.stageRoomId = `${t.url}|${t.room}`;
+      // 完成映像が届くまでは、今の絵のまま（hold）。つなげなくても、今の絵は外さない（keep）。表に出たら onVideoShown が PIP を消す
+      const ok = await video.show(state.stageRoomId, t.url, t.token, { hold: true, keep: true });
+      if (my !== state.seq) return;
+      if (ok === false) { scheduleVideoRetry(); return; }
+      state.videoRetryMs = 0;
+    } catch (e) {
+      if (my !== state.seq) return;
+      if (e.code === 'CONFLICT') { setCompose(false); showVideo(program, { force: true }); return; } // 条件が欠けた: 端末合成で取り直す
+      if (e.code === 'VIDEO_CLOSED') { state.trackVideo = false; applyVideoAccess(); return; }
+      $('w-wait').textContent = errorMessage(e.code);
+      if (e.code !== 'FORBIDDEN' && e.code !== 'NOT_FOUND') scheduleVideoRetry();
+    }
+    return;
+  }
+  const cut = cutOn();
+  if (cameraPip) cameraPip.setSuppressed(cut || stageOnly()); // 割込み中は演者 PIP を出さない（サーバ合成のトラックでも出さない）
+  // 割込み中は「演者映像（＋まだ出ていなければ、その下の演目の映像）」
+  const key = cut ? `${cameraKey(state.camera)}|${cameraShown() ? '' : (programKey(program) || '')}` : programKey(program);
   if (key === state.videoKey && !force) return;
   state.videoKey = key;
   const my = ++state.seq;
   clearTimeout(state.videoRetry);
-  $('w-wait').textContent = program ? '配信開始をお待ちください' : '演目の開始をお待ちください';
-  if (!program) { state.videoRetryMs = 0; await video.clear(); return; }
+  if (cut && (cameraShown() || !program)) $('w-wait').textContent = 'カメラの映像を待っています';
+  else $('w-wait').textContent = program ? '配信開始をお待ちください' : '演目の開始をお待ちください';
+  if (!program && !cut) { state.videoRetryMs = 0; state.cameraRoomId = null; state.underKey = null; await video.clear(); return; }
   try {
-    const { url, token, room } = await fetchViewToken({ programId: program.id });
-    if (my !== state.seq) return;
-    const ok = await video.show(`${url}|${room}`, url, token);
-    if (my !== state.seq) return;
-    if (ok === false) scheduleVideoRetry(); // つなげなかった: 間をあけて取り直す
-    else state.videoRetryMs = 0;
+    if (program && (!cut || !cameraShown())) {
+      const { url, token, room } = await fetchViewToken({ programId: program.id });
+      if (my !== state.seq) return;
+      const ok = await video.show(`${url}|${room}`, url, token);
+      if (my !== state.seq) return;
+      if (ok === false && !cut) { scheduleVideoRetry(); return; } // つなげなかった: 間をあけて取り直す
+      if (ok !== false) state.underKey = programKey(program);
+    }
+    if (cut) {
+      const { url, token, room } = await fetchViewToken({ trackId: state.trackId, kind: 'camera' });
+      if (my !== state.seq) return;
+      state.cameraRoomId = `${url}|${room}`;
+      const ok = await video.show(state.cameraRoomId, url, token, { hold: true });
+      if (my !== state.seq) return;
+      if (ok === false) { scheduleVideoRetry(); return; }
+      state.videoKey = `${cameraKey(state.camera)}|`; // 演者映像が表に出た（以後、演目が替わっても映像は取り直さない）
+      $('w-wait').textContent = 'カメラの映像を待っています';
+    } else state.cameraRoomId = null;
+    state.videoRetryMs = 0;
   } catch (e) {
     if (my !== state.seq) return;
     // 一般参加者への映像の公開が OFF（設定の知らせより先に断られた）: 映像の枠を閉じる
@@ -423,8 +532,11 @@ function applyVideoAccess() {
     note.classList.remove('hidden');
     clearTimeout(state.videoRetry);
     state.videoKey = null;
+    state.cameraRoomId = null;
+    state.underKey = null;
     state.seq++; // 取り直しの途中の応答を捨てる
     video.clear();
+    if (cameraPip) cameraPip.setSuppressed(true); // 演者 PIP もつながない
     $('w-dm').replaceChildren(); // 流れるコメントも止める
     return;
   }
@@ -433,17 +545,20 @@ function applyVideoAccess() {
   note.classList.toggle('hidden', state.trackVideo);
   $('w-video-toggle').classList.remove('hidden');
   $('w-stage').classList.toggle('hidden', state.userHidden);
-  if (!was && state.program) showVideo(state.program, { force: true });
+  if (!was) {
+    if (cameraPip) { cameraPip.setSuppressed(cutOn() || stageOnly()); cameraPip.refresh(); }
+    if (state.program || cutOn()) showVideo(state.program, { force: true });
+  }
 }
 
 // 映像の取り直し（2 秒から倍にして最長 30 秒おき。演目が替わったら止める）
 function scheduleVideoRetry() {
   clearTimeout(state.videoRetry);
-  if (!state.program) return;
+  if (!state.program && !cutOn()) return;
   state.videoRetryMs = Math.min(state.videoRetryMs ? state.videoRetryMs * 2 : 2000, 30000);
-  const id = state.program.id;
+  const id = state.program ? state.program.id : null;
   state.videoRetry = setTimeout(() => {
-    if (state.program && state.program.id === id) showVideo(state.program, { force: true });
+    if ((state.program ? state.program.id : null) === id) showVideo(state.program, { force: true });
   }, state.videoRetryMs);
 }
 
@@ -598,12 +713,37 @@ function main() {
     onTrack(track) {
       if (!ctx.track) return;
       if (overlay) overlay.update(track.overlay);
-      if (typeof track.viewerVideo !== 'boolean') return;
-      state.trackVideo = track.viewerVideo;
-      applyVideoAccess();
+      state.trackId = track.id;
+      state.camera = track.camera || null;
+      const active = !!(track.compose && track.compose.active);
+      // 入り直しで「サーバ合成でない」と言われても、完成映像が流れている間はすぐ外さない（少し後に確かめる）
+      if (!active && state.compose && stageShown() && state.videoLive) recheckStage();
+      else setCompose(active);
+      applyStageSuppress();
+      if (cameraPip) cameraPip.update(state.camera);
+      if (typeof track.viewerVideo === 'boolean') {
+        state.trackVideo = track.viewerVideo;
+        applyVideoAccess();
+      }
+      if (state.program || cutOn() || state.cameraRoomId) showVideo(state.program); // 入り直したとき、割込みの状態に合わせる
+    },
+    // サーバ合成の入り切り（16 §7.1）
+    onCompose(active) {
+      if (!ctx.track) return;
+      setCompose(active);
+      if (state.program || cutOn() || state.cameraRoomId || state.videoKey) showVideo(state.program);
     },
     onOverlay(ov) { if (overlay) overlay.update(ov); },
     onOverlayVisible(visible) { if (overlay) overlay.setRoomVisible(visible); },
+    // 演者映像（14）: 設定・入力・位置・切り抜き・割込みが変わった
+    onCamera(camera) {
+      if (!ctx.track) return;
+      state.camera = camera;
+      if (cameraPip) cameraPip.update(camera);
+      showVideo(state.program);
+    },
+    onCameraLive(liveFlag) { if (state.camera) state.camera = { ...state.camera, live: liveFlag }; },
+    onCameraPipVisible(visible) { if (cameraPip) cameraPip.setRoomVisible(visible); },
     onViewerVideo(viewerVideo) {
       if (!ctx.track) return;
       state.trackVideo = viewerVideo;
@@ -627,6 +767,7 @@ function main() {
         state.program = null;
         hideSwitchNotice(); // 待機になったら「切り替わりました」は古いので消す
         if (overlay) overlay.setRoomVisible(false);
+        if (cameraPip) cameraPip.setRoomVisible(false);
         state.standby = !!ctx.track && !!state.currentId;
         renderProgram();
         showVideo(null);
@@ -649,6 +790,7 @@ function main() {
         if (projection && !state.gotProjection) projection.set(join.projection);
       } else state.pending = null;
       if (overlay) overlay.setRoomVisible(program.overlayVisible);
+      if (cameraPip) cameraPip.setRoomVisible(program.cameraPipVisible);
       if (!ctx.track) {
         // 演目ページ: 移った演目の URL にする（読み直しても、その演目のまま）
         const url = `${ctx.pageBase}/p/${encodeURIComponent(program.id)}`;
@@ -676,6 +818,7 @@ function main() {
       state.standby = false;
       renderProgram();
       if (overlay) overlay.setRoomVisible(program.overlayVisible);
+      if (cameraPip) cameraPip.setRoomVisible(program.cameraPipVisible);
       // 受付を開け直した: 入ったときの「投稿できるか」は受付終了で否になっているので、入り直して取り直す
       if (prev && prev.id === program.id && prev.status === 'closed' && program.status === 'open' && !state.me.canPost) refreshMe(program.id);
       if (ctx.track) showVideo(program);
@@ -683,7 +826,7 @@ function main() {
     // 演目の配信状態（画面共有のときだけ）。始まったのに映像が無ければ、視聴のトークンを取り直す
     onLive(x) {
       if (!ctx.track || !state.program || state.program.sourceKind !== 'screen') return;
-      if (x.live && !state.videoLive) showVideo(state.program, { force: true });
+      if (x.live && !state.videoLive && !(cutOn() && cameraShown())) showVideo(state.program, { force: true });
     },
     // 演目ページ: トラックのオンエアがほかの演目に替わった（09 §2.9。v1 と同じく、開いている演目に関わらず移る）
     onOnAir(program) {
@@ -702,12 +845,15 @@ function main() {
       ], { autoHide: false, prompt: true });
     },
     onGone(text) {
+      clearTimeout(state.composeCheck);
+      state.composeSeq++;
       $('w-title').textContent = text;
       $('w-input').disabled = true;
       $('w-send').disabled = true;
       $('w-clap').disabled = true;
       if (projection) projection.clear();
       if (overlay) overlay.clear();
+      if (cameraPip) cameraPip.clear();
     },
   }, { socket: state.socket });
   follower.start();

@@ -80,7 +80,8 @@ async function listMediaServers(q) {
                         FROM tenant_media_servers tm JOIN tenants t ON t.id = tm.tenant_id
                        WHERE tm.media_server_id = m.id), '[]') AS tenants,
             (SELECT count(*)::int FROM programs p WHERE p.media_server_id = m.id) AS program_count,
-            (m.preview_key_hash IS NOT NULL) AS has_preview_key
+            (m.preview_key_hash IS NOT NULL) AS has_preview_key,
+            (m.compose_key_hash IS NOT NULL) AS has_compose_key
        FROM media_servers m ORDER BY m.name`,
   );
   return r.rows;
@@ -160,6 +161,22 @@ async function issuePreviewKey(q, id) {
   return r.rowCount ? { key, row: r.rows[0] } : null;
 }
 
+/**
+ * 合成プログラム（サーバ合成）のキーを発行する（前のキーは無効になる）。平文は戻り値だけ（DB には SHA-256）。16 §6.1
+ * @returns {Promise<{key: string, row: {id: string, name: string}}|null>}
+ */
+async function issueComposeKey(q, id) {
+  const key = randomToken(32);
+  const r = await q('UPDATE media_servers SET compose_key_hash = $2 WHERE id = $1 RETURNING id, name', [id, sha256(key)]);
+  return r.rowCount ? { key, row: r.rows[0] } : null;
+}
+
+/** 合成キーを消す（合成サーバでなくなる。トラックは端末合成に戻る）。@returns {Promise<{id: string, name: string}|null>} */
+async function removeComposeKey(q, id) {
+  const r = await q('UPDATE media_servers SET compose_key_hash = NULL WHERE id = $1 RETURNING id, name', [id]);
+  return r.rows[0] || null;
+}
+
 function decryptSecret(cipher, row) {
   return cipher.decryptString(row.api_secret_enc, PURPOSE);
 }
@@ -181,6 +198,6 @@ async function testMediaServer(row, secret, { timeoutSec = 8 } = {}) {
 
 module.exports = {
   addMediaServer, updateMediaServer, deleteMediaServer, listMediaServers, findMediaServer, allowMediaServer, decryptSecret, testMediaServer,
-  issuePreviewKey,
+  issuePreviewKey, issueComposeKey, removeComposeKey,
   normalizeInput, apiUrlFrom, PURPOSE,
 };

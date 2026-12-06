@@ -253,6 +253,10 @@ test('テナント管理: 大会の作成・公開・大会管理者・削除、
     assert.equal(gl.querySelector('select.link-entrance').value, 'guest');
     set(page, gl.querySelector('select.link-entrance'), 'guest+auto');
     await until(async () => (await one("SELECT account_mode FROM guest_links WHERE label = '会場 QR'")).account_mode === 'auto', { msg: '入口の変更' });
+    // 画面の操作が終わる（読み直して知らせを出す）のを待つ。DB の値だけを見て先へ進むと、読み直しの最中に次の「作成」を押すことになり、
+    // 二重押しの止め（admin-kit.js の runner。直前に押したボタンを、操作の間は効かなくする）に当たって、押下が無視される
+    // （2026-12-06。lt の上の試験で 4 回に 1 回ほど落ちた。人の操作では起きない速さ）
+    await until(() => /入口を変えました/.test(page.text('#ta-msg')), { msg: '入口の変更の完了' });
     await until(() => page.$('#ta-guests [data-event="lt1"] .arow select.link-entrance')?.value === 'guest+auto', { msg: '読み直した行' });
     assert.equal((await one("SELECT guest_enabled FROM guest_links WHERE label = '会場 QR'")).guest_enabled, true);
     // 作るときに選ぶ（アカウントだけ・管理者が承認）

@@ -1,0 +1,44 @@
+#!/bin/bash
+# LT の中継サーバ（合成サーバ）の運用の小道具。root で実行する（sudo ltcs-relay …）。
+#   show-livekit       LT のサーバ管理に登録するための、LiveKit の接続 URL・API Key・API Secret を表示する
+#   set-compose-key    LT で発行した合成キーを入れて、合成プログラムを起動（起動し直し）する
+#   set-preview-key    LT で発行した変換キーを入れて、縮小変換を起動（起動し直し）する
+#   status             サービス（LiveKit・前段・合成プログラム・縮小変換・互換モードの受け口）の状態と、直近の記録
+set -euo pipefail
+[ "$(id -u)" = 0 ] || { echo "sudo で実行してください" >&2; exit 1; }
+ask_key() { # $1=名前
+  local k
+  read -r -s -p "$1 を貼り付けて Enter（表示されません）: " k; echo >&2
+  k="$(printf '%s' "$k" | tr -d '[:space:]')"
+  [[ "$k" =~ ^[A-Za-z0-9_-]{16,256}$ ]] || { echo "キーの形が違います（英数字と - _ だけ・16 文字以上）" >&2; exit 1; }
+  printf '%s' "$k"
+}
+put_key() { # $1=ファイル $2=名前 $3=値
+  if grep -q "^$2=" "$1"; then sed -i "s|^$2=.*|$2=$3|" "$1"; else printf '%s=%s\n' "$2" "$3" >> "$1"; fi
+  chmod 600 "$1"
+}
+case "${1:-}" in
+  show-livekit)
+    # 接続 URL のホスト名は、LiveKit の設定の turn.domain（前段の証明書のホスト名と同じ）から読む。無ければ、前段の設定から
+    host="$(awk '/^turn:/{f=1; next} f && /^[^ #]/{f=0} f && $1 == "domain:"{print $2; exit}' /etc/livekit/livekit.yaml 2>/dev/null || true)"
+    [ -n "$host" ] || host="$(awk '/^[^#[:space:]].*\{[[:space:]]*$/{sub(/[[:space:]]*\{.*/, ""); print; exit}' /etc/caddy/Caddyfile 2>/dev/null || true)"
+    echo "接続 URL : wss://${host:-<この中継サーバのホスト名>}"
+    awk '/^keys:/{f=1; next} f && /^[^ ]/{f=0} f && NF{sub(/^ +/, ""); split($0, a, ": "); print "API Key  : " a[1]; print "API Secret: " a[2]}' /etc/livekit/livekit.yaml
+    ;;
+  set-compose-key)
+    k="$(ask_key 合成キー)"; put_key /etc/lt-stage-compositor.env COMPOSE_KEY "$k"
+    systemctl enable stage-compositor.service >/dev/null 2>&1; systemctl restart stage-compositor.service
+    sleep 3; systemctl is-active stage-compositor.service; journalctl -u stage-compositor --no-pager -n 5 -o cat
+    ;;
+  set-preview-key)
+    k="$(ask_key 変換キー)"; put_key /etc/lt-preview-transcoder.env PREVIEW_SERVICE_KEY "$k"
+    systemctl enable preview-transcoder.service >/dev/null 2>&1; systemctl restart preview-transcoder.service
+    sleep 3; systemctl is-active preview-transcoder.service; journalctl -u preview-transcoder --no-pager -n 5 -o cat
+    ;;
+  status)
+    for s in livekit-server caddy-l4 stage-compositor preview-transcoder fallback-sidecar; do printf '%-20s %s\n' "$s" "$(systemctl is-active "$s" 2>/dev/null || true)"; done
+    nvidia-smi --query-gpu=name,utilization.encoder,encoder.stats.sessionCount,temperature.gpu --format=csv,noheader 2>/dev/null | sed 's/^/GPU: /'
+    journalctl -u stage-compositor --no-pager -n 6 -o cat 2>/dev/null | cut -c1-200
+    ;;
+  *) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

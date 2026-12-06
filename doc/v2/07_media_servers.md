@@ -1,7 +1,7 @@
 # v2 WebRTC 中継サーバの複数化（演目単位の割当）
 
 - status: approved（D-03 確定: 既存の VM1 から、最低 1 台・増やして分散できる仕組み）
-- updated: 2026-12-03（第 8 版: サーバの状態（メトリクス画面）を足した（§18）。第 7 版（2026-12-01）: セキュリティの点検（[../03_security/security_audit.md](../03_security/security_audit.md) §13.1.4）で直したことを反映 — NanoKVM のトークンのキーの世代（§6）、入室の知らせでの確かめ（§7）、キーの再発行・無効化で部屋から外す（§5・§14・§15）。同じ日の確かめで足したこと: 1 分ごとの照合でも NanoKVM の部屋を確かめる（§7・§8）、外せたかを操作の応答に載せる（§15）。第 6 版（同日）: 実装に合わせて整えた — サーバ管理画面の「応答なし」の表示とトラック単位の自動の振り分けは第 1 段階、Secret の変更の再認証は第 2 段階、変換のジョブの形、プレビューのトークンの権限。第 5 版（2026-11-30）: 同時配信の目安の数え方と警告（§16。W9）を反映）
+- updated: 2026-12-06（第 9 版: 演者映像の部屋（`lt-cam-<トラックID>`）を足した（§6。中身は [14](14_presenter_camera.md) §10）。第 8 版（2026-12-03）: サーバの状態（メトリクス画面）を足した（§18）。第 7 版（2026-12-01）: セキュリティの点検（[../03_security/security_audit.md](../03_security/security_audit.md) §13.1.4）で直したことを反映 — NanoKVM のトークンのキーの世代（§6）、入室の知らせでの確かめ（§7）、キーの再発行・無効化で部屋から外す（§5・§14・§15）。同じ日の確かめで足したこと: 1 分ごとの照合でも NanoKVM の部屋を確かめる（§7・§8）、外せたかを操作の応答に載せる（§15）。第 6 版（同日）: 実装に合わせて整えた — サーバ管理画面の「応答なし」の表示とトラック単位の自動の振り分けは第 1 段階、Secret の変更の再認証は第 2 段階、変換のジョブの形、プレビューのトークンの権限。第 5 版（2026-11-30）: 同時配信の目安の数え方と警告（§16。W9）を反映）
 - 段階: 仕組み（台帳・演目ごとの解決・トークン・Webhook・照合・変換・トラック単位の自動の振り分け・サーバ管理画面の「応答なし」の表示）は**第 1 段階**（VM1 の 1 台で運用し、試験用の 2 台目で確かめる）。2 台目以降の運用（振り分けの設定の画面と「振り分け直す」・まとめて付け替え・会場コントロールと大会管理の画面での応答なしの表示・障害時の手順書・追加の変換）は**第 2 段階**。
 - related: [01_requirements.md](01_requirements.md) V2-FR-10、[05_database.md](05_database.md)（`media_servers`）、[../02_design/multiview_spec.md](../02_design/multiview_spec.md)・[../02_design/live_sync_spec.md](../02_design/live_sync_spec.md)（v1）
 
@@ -52,7 +52,7 @@
 |---|---|
 | 作成 | §3 の既定で決まる（`programs.media_server_id` は必須） |
 | 変更 | 大会管理者が、テナントに許可された「使用中」のサーバから選ぶ。**配信中は変更できない**（`PROGRAM_LIVE`） |
-| まとめて付け替え（第 2 段階） | トラック単位・大会単位で、配信中でない演目を別のサーバへ。結果（移した・配信中で残した）を返す |
+| まとめて付け替え | トラック単位（2026-12-06 実装）: トラックの中継サーバを変えるときに、配信中でない演目も同じサーバへ移す（`PATCH …/tracks/{id}` の `movePrograms: true`。結果に、移した数・配信中で残した演目。[16](16_server_compose.md) §5）。大会単位は未実装 |
 | 変更の反映 | `program:update` を流し、開いている発表ページ・視聴画面は次の接続から新しいサーバを使う（視聴中の画面はつなぎ直す） |
 | 同時配信の上限（第 2 段階） | テナントの利用上限 `maxLivePrograms` を、配信トークンの発行時に判定する（超えたら `QUOTA_EXCEEDED`）。サーバの目安（`max_live_programs`）は割当時の警告だけ |
 
@@ -74,8 +74,10 @@
 | 演目の画面共有 | `lt-<演目ID>` | 演目のサーバ |
 | NanoKVM | `lt-dev-<デバイスの code>` | NanoKVM のホームのサーバ |
 | 一括プレビュー | `lt-pv-<トラックID>` | ソースがあるサーバごとに 1 つ |
+| 演者映像（ブラウザのカメラ。2026-12-06） | `lt-cam-<トラックID>` | トラックの既定 → 大会の既定 → テナントの既定 のサーバ（送出のトークンを出すときに決める。NanoKVM を入力にしたトラックは、その NanoKVM の部屋 `lt-dev-<code>`） |
 
 - TTL・権限（publish/subscribe・hidden）は v1 と同じ。署名はそのサーバの鍵で行う。
+- **演者映像**（演者を写すカメラ。演者 PIP・カメラ割込み。[14](14_presenter_camera.md)）: 送出のトークンは `POST /api/livekit/camera-token`（`event.operate`。identity も `lt-cam-<トラックID>`＝ 2 つ目が始めると前の送出は外れる。6 時間・送るだけ）。配信中の判定は演目・NanoKVM と同じ仕組みで持ち、**演目の「配信中」には数えない**。一括プレビューの変換のジョブには、ソースの識別子 `cam-<トラックID>` で入る。
 - **NanoKVM のトークンだけ、参加者の metadata にキーの世代を入れる**（`{"keyGen": "<12 文字>"}`。2026-12-01 の点検で足した）。identity と部屋名は `lt-dev-<code>` のまま、有効期間も 6 時間のまま（期間は変えていない）。metadata は LT の署名の中にあるので、参加者は書き換えられない（`canUpdateOwnMetadata` は与えていない）。世代の作り方は [08](08_devices.md) §8。使い道は §7 の入室の確かめ。
 
 ## 7. Webhook
@@ -125,7 +127,7 @@
 
 ## 13. 中継サーバを足す手順（概要。第 2 段階）と容量の目安
 
-1. VM を用意し、VM1 と同じ構成で LiveKit を入れる（TLS・TURN・ポート開放）。
+1. VM を用意し、§20 の構成（口・前段・TURN）で LiveKit を入れる（手順と設定の見本は [`deploy/relay/`](../../deploy/relay/README.md)）。入れたら §20.6 で確かめる。
 2. LiveKit の設定に新しい API Key/Secret と、Webhook（LT の URL・その Key）を書く（設定の例と LT の側のコマンドは [13](13_setup.md) §9）。
 3. サーバ管理画面で登録し、「疎通確認」を通す。
 4. 縮小変換を入れ、サーバ管理画面で発行した変換キーを設定する。
@@ -244,3 +246,133 @@
 - 開いている間だけ 10 秒ごとに読み直す（別の区分へ移る・タブを隠すと止める）。CPU・メモリが 90 % 以上のときは「⚠ 高い」の札を付ける。
 - 試験: `test/ops/metrics.test.js`（採取・報告の確かめ・変換プログラムの値・権限・接続数・画面）。
 - 実装: `src/services/metrics.js`（採取と保持）・`src/http/sysRoutes.js`（API）・`src/http/livekitRoutes.js`（報告の受け取り）・`preview-transcoder/src/hoststats.mjs`（報告する値）・`public/js/sys-metrics.js`（画面）。
+
+### 18.5 GPU の負荷（2026-12-06。利用者の依頼「メトリクス画面に GPU の負荷状態を出して欲しい」）
+
+- サーバ合成（§19）の合成プログラム（`stage-compositor`）が、LT へ仕事を聞く要求（`POST /api/livekit/compose-jobs`）の本文に、その機械の GPU の状態を載せる:
+  `{"gpu": {"name": "Tesla T4", "util": 12, "enc": 34, "dec": 0, "memUsed": 487587840, "memTotal": 16106127360, "temp": 44, "sessions": 2}}`
+  （`util`＝GPU 全体の使用率 %、`enc`・`dec`＝符号化・復号の使用率 %、`memUsed`・`memTotal`＝GPU のメモリ（バイト）、`temp`＝温度 ℃、`sessions`＝符号化の本数）
+- 値の出どころ: `nvidia-smi --query-gpu=…`（5 秒ごとに取り直す。1 枚目の GPU だけ）。`nvidia-smi` が無い機械では何も載せない。止めたいときは、合成プログラムの設定に `GPU_METRICS=off`。
+- 合成プログラムは、変化が無くても 8 秒ごとに聞き直す（報告を、LT の採取の間隔（10 秒）に合わせるため）。
+- LT は、合成キーでどの中継サーバの報告かを見分け、最新の 1 件を覚える。30 秒より古い報告は「報告なし」。値は範囲を確かめ、おかしな報告は捨てる（仕事の応答はそのまま返す）。
+- `GET /api/sys/metrics` の中継サーバに足したもの: `gpu: {reporting, lastAt, name}`（一度も報告の無いサーバは `null`）、`current` の `gpu`・`gpuEnc`・`gpuDec`・`gpuMemUsed`・`gpuMemTotal`・`gpuTemp`・`gpuSessions`、`series` の `gpu`・`gpuEnc`。
+- 画面: GPU の報告があった中継サーバのカードにだけ「GPU」の札を足す（図は「全体」と「符号化」の 2 本。下に、名前・復号・メモリ・温度・符号化の本数）。表にも「GPU」「GPU 符号化」の列。報告が途切れたら「報告なし（最後 hh:mm:ss）」。
+- **互換**: 古い LT は本文の `gpu` を読まないだけ（合成は動く）。古い合成プログラムは載せないだけ（画面に GPU の札が出ない）。
+- **限り**: 合成プログラムを入れていない中継サーバ（GPU があっても）は出ない。複数の GPU がある機械は 1 枚目だけ。報告は合成キーを持つプログラムの自己申告（§18.2 と同じ）。
+
+## 19. サーバ合成（2026-12-06。利用者の依頼・確認済み）
+
+会場の映像（演目の映像・カメラ割込み・演者 PIP・外部 PIP）を、GPU を載せた中継サーバで重ねて、端末へは完成した映像を 1 本だけ送る方式。仕様は [16_server_compose.md](16_server_compose.md)。この文書に関わる点だけ:
+
+- 台帳に**合成キー**（`compose_key_hash`）を足した。合成キーのある中継サーバが「合成サーバ」。そのサーバを中継サーバにしたトラックは、設定なしでサーバ合成になる（条件が欠けている間は、今までどおり端末で重ねる）。
+- 部屋 `lt-out-<トラックID>`（完成映像。合成プログラムが送出する。identity `lt-compose-<トラックID>`）。配信中の数（同時配信の目安・メトリクスの `live`）には数えない。
+- 合成トラックでは、重ねる元の映像を別の中継サーバに載せる設定（演目の中継サーバ・NanoKVM の入力ソース・NanoKVM のホームの変更）を断る（[16](16_server_compose.md) §5）。§4 の「演目ごとの手動の変更」・§5 の「ホームを変える」に、この制約が加わる。
+- サーバ管理の中継サーバの一覧に、合成プログラムの状態（応答あり／なし・合成中の数）を出す。
+
+
+## 20. 中継サーバ 1 台の標準の構成（口・前段・TURN。2026-12-06。利用者の依頼「新サーバーを VM1 にあわせて欲しい」「今後構築に向けて仕様書に落とし込んで」）
+
+中継サーバは、どの台も同じ形にそろえる。1 台目（VM1）の実物を調べ、2 台目（GPU。合成サーバ）をそれに合わせたときの形を、ここに決まりとして書く。
+入れる手順と設定の見本は [`deploy/relay/`](../../deploy/relay/README.md)。この節は「何を、なぜ、どの口で」。
+
+### 20.1 全体
+
+```
+端末（ブラウザ・NanoKVM・キオスク）
+  │ 443/tcp（TLS）            7881/tcp        50000〜60000/udp
+  ▼                             │                   │
+前段 caddy-l4（TLS をほどく）   │                   │
+  ├─ 最初の 1 バイトが 0x00〜0x3f（STUN・TURN）→ 127.0.0.1:5349  LiveKit の内蔵 TURN
+  └─ それ以外（HTTP）→ 127.0.0.1:8080（前段の中の HTTP）
+        ├─ /rtc・/rtc/*・/twirp/* → 127.0.0.1:7880  LiveKit（合図の WebSocket・管理の API）
+        ├─ /fb/*                  → 127.0.0.1:8090  互換モードの受け口（/fb を外して渡す）
+        └─ ほか                   → 固定の「OK」（LiveKit へ渡さない）
+                                 ▼                   ▼
+                              LiveKit（映像。TCP の予備）  LiveKit（映像。ふだんの道）
+```
+
+端末が映像を通す道は 3 つで、上から順に試される: ① UDP（50000〜60000）② TCP 7881 ③ **TURN/TLS（443）**。
+③ があるので、443 しか外へ出られない回線（会場・社内 LAN）の端末でも映像が通る。③ が無い中継サーバでは、そういう端末は合図まではつながるが映像が出ない。
+
+### 20.2 口
+
+| 口 | 外から | 使うもの | 役割 |
+|---|---|---|---|
+| 443/tcp | 開ける | 前段 | 合図（wss）・管理の API・互換モードの受け口・TURN/TLS。1 つの口・1 つのホスト名・1 つの証明書 |
+| 80/tcp | 開ける | 前段 | https へ送る（308）だけ |
+| 7881/tcp | 開ける | LiveKit | 映像（UDP が通らない回線の予備） |
+| 50000〜60000/udp | 開ける | LiveKit | 映像（ふだんの道） |
+| SSH の口 | 管理に要る範囲で | sshd | 管理 |
+| 7880/tcp | **開けない** | LiveKit | 合図の口。127.0.0.1 だけで待つ（前段を通す。同じ機械の合成プログラム・縮小変換は、ここへ直接つなぐ） |
+| 5349/tcp | **開けない** | LiveKit | 内蔵 TURN（TLS なしで受ける。前段がほどいた後の通信） |
+| 8080/tcp（127.0.0.1） | — | 前段 | 前段の中の HTTP |
+| 8090/tcp（127.0.0.1） | — | 互換モードの受け口 | `/fb/*` の先 |
+| 2019/tcp（127.0.0.1） | — | 前段 | 前段の管理の口（既定） |
+| 30000〜40000/udp | 開けなくてよい | LiveKit | TURN の中継の口（LiveKit の既定の範囲）。相手は同じ機械の LiveKit なので、機械の中で完結する |
+
+- TURN の UDP（3478）は使わない（UDP が通る回線なら、①でじかに通る）。
+- 防火壁（ufw）で開けるのは、上の「開ける」の 4 つと SSH だけ。
+
+### 20.3 前段（caddy-l4）
+
+- **なぜ配布の Caddy でないか**: 443 の 1 つの口で、HTTPS と TURN/TLS の両方を受けるため。配布の Caddy は HTTP しか振り分けられない。層 4 の部品（[caddy-l4](https://github.com/mholt/caddy-l4)）を組み込んだ Caddy を使う。
+- **版**（1 台目の実物）: Caddy v2.11.4 ＋ `github.com/mholt/caddy-l4` v0.1.2 ＋ `github.com/abiosoft/caddy-yaml`（設定を YAML で書くため）。置き場所は `/usr/local/bin/caddy-l4`、設定は `/etc/caddy-l4/caddy.yaml`、常駐は `caddy-l4.service`（ユーザ `caddy`）。
+- **振り分け**: TLS をほどいた後の最初の 1 バイトで決める。STUN・TURN の通信は先頭の 2 ビットが 0（0x00〜0x3f）、HTTP は英字（0x41 以上）で始まるので、取り違えない。
+- **TLS**: ホスト名（SNI）がこの中継サーバのものだけを受ける。ALPN は `http/1.1` だけ（WebSocket と TURN を同じ口で扱うため、HTTP/2 にしない）。証明書は前段が自動で取得・更新する（置き場所 `/var/lib/caddy/.local/share/caddy`。配布の Caddy と同じ場所なので、配布の Caddy から入れ替えるときは、取得済みの証明書をそのまま使う）。
+- **道**（§20.1 の図）: LiveKit へ渡すのは `/rtc`・`/rtc/*`・`/twirp/*` だけ。`/fb/*` は `/fb` を外して互換モードの受け口へ（LT に登録する URL は `wss://<ホスト名>/fb/ingest`。§10）。ほかは固定の「OK」。
+- 配布の Caddy（`caddy.service`）とは同時に動かさない（どちらも 80・443 を使う）。配布の Caddy を入れてある機械では、止めて無効にする。
+
+### 20.4 LiveKit の設定（見本は [`livekit.yaml.example`](../../deploy/relay/livekit.yaml.example)）
+
+| 項目 | 値 | 理由 |
+|---|---|---|
+| `port`・`bind_addresses` | 7880・`127.0.0.1` | 合図の口は外へ出さない |
+| `rtc.tcp_port`・`rtc.port_range_start`〜`end` | 7881・50000〜60000 | §20.2 |
+| `rtc.node_ip`・`rtc.use_external_ip` | その機械のグローバル IP・`false` | グローバル IP が機械に直に付いている場合。NAT の内側なら `use_external_ip: true` |
+| `turn.enabled`・`turn.domain` | `true`・この中継サーバのホスト名（前段の証明書と同じ） | TURN/TLS |
+| `turn.tls_port`・`turn.external_tls` | 5349・`true` | TLS は前段がほどく。LiveKit は 5349 で TLS なしの通信を受ける |
+| `keys`・`webhook` | [13](13_setup.md) §9 | LT とのつなぎ |
+| `room.playout_delay` | 入れない（合成サーバだけ `enabled: true`・`min: 0`・`max: 0`） | [16](16_server_compose.md) §13.2 |
+
+- 端末へは、LiveKit がいつも `turns:<turn.domain>:443?transport=tcp` を案内する（443 は LiveKit の決まり。`tls_port` の値は案内に使われない）。だから前段は必ず 443 で受ける。資格（名前と合言葉）は、参加のたびに LiveKit が作って端末へ渡す（LT は関わらない。LT の側に TURN の設定は無い）。
+- `turn.udp_port` は書かない（TURN の UDP を使わない）。
+
+### 20.5 同じ機械に載せる部品
+
+| 部品 | 要る機械 | 口 |
+|---|---|---|
+| 縮小変換（§9） | どの台も | LT へ出ていくだけ |
+| 互換モードの受け口（§10） | 互換モードを使う台 | 127.0.0.1:8090（前段の `/fb/*` の先） |
+| 合成プログラム（§19） | GPU のある台（合成サーバ） | LT へ出ていくだけ。同じ機械の LiveKit へは `ws://127.0.0.1:7880` |
+
+### 20.6 確かめ（入れた後・設定を変えた後）
+
+1. **口と振り分け**（外の機械から。Python 3 だけ）: `python3 deploy/relay/turn443-check.py <ホスト名>` が「合格」（443 の TLS で STUN の応答があり、TURN の割り当ての要求に資格を求める 401 が返る）。
+2. **道**: `https://<ホスト名>/rtc/validate` が 401、`https://<ホスト名>/` が 200（固定の「OK」）、`https://<ホスト名>/fb/healthz` が 200（互換モードの受け口を入れた台）、`http://<ホスト名>/…` が 308。
+3. **LT から**: サーバ管理 →「中継サーバ」の「疎通確認」。
+4. **映像が 443 だけで通ること**（ブラウザで）: 443 しか外へ出られない回線の端末で発表ページ・視聴画面を開き、映像が出ること。Chrome なら `chrome://webrtc-internals` の選ばれた候補が、手元 `relay`・`relayProtocol: tls`・`url: turns:<ホスト名>:443?transport=tcp`。
+   - 自動で確かめるなら、ブラウザ（ヘッドレスの Chromium）で `iceTransportPolicy: 'relay'` にして送受信する。
+   - **Node の LiveKit クライアント（`@livekit/rtc-node`）では確かめられない**: 内蔵の証明書の一覧が古く、Let's Encrypt の新しい発行元の証明書を TURN の TLS で信用しない（前段の記録に `tls: unknown certificate authority`）。合図（wss）と UDP・TCP の映像は通るので、合成プログラム・縮小変換の動きには関わらない（同じ機械の LiveKit へ直接つなぐ）。
+5. **ふだんの道が UDP のままであること**: 外の機械から映像を送受信して、経路が UDP（TURN や TCP 7881 に落ちていない）。
+
+### 20.7 機械ごとに違ってよいもの
+
+OS の版・CPU・メモリ・GPU の有無、LiveKit の版（同じ系列の新しい版）、合成プログラムの有無と `room.playout_delay`（§20.4）、GPU のある台の運用の設定（§20.9）、監視の常駐（Zabbix など）・時刻合わせの常駐・VPN（その機械の運用の都合）。口（§20.2）・前段の振り分け（§20.3）・TURN（§20.4）は、どの台もそろえる。
+
+### 20.8 記録（2026-12-06）
+
+- 1 台目と 2 台目を読み比べて見つかった違い: 2 台目は前段が配布の Caddy（HTTP の中継だけ）で、**443 で TURN が応えなかった**。ほかに、LiveKit へ渡す道（2 台目は `/fb/*` 以外をすべて LiveKit へ）・80 番の扱い。口の開け方（80・443・7881/tcp と UDP）は同じだった。
+- 2 台目を、この節の形に直した（[16](16_server_compose.md) §13.4）。
+- 確かめたこと: 上の 1・2、LT からの問い合わせ（管理の API）が続いていること、**外へ 443 しか出られない機械のヘッドレス Chromium から、2 台目へ `turns:<ホスト名>:443` の中継（TLS）で映像を送受信できた**（中継だけに絞って 9 秒で 241 枚を復号。絞らなくても、その機械からは同じ経路になった）。
+- 確かめていないこと: 1 台目の LiveKit の設定ファイルそのもの（権限がなく読んでいない。待ち受けている口・前段の設定・外からの応答から起こした）。前段を `xcaddy` で作り直す手順（[`deploy/relay/README.md`](../../deploy/relay/README.md)。2 台目へは 1 台目の実行ファイルを写した）。証明書の自動更新（2 台目の前段を替えてからの更新は、まだ来ていない。1 台目は同じ設定で更新できている）。実際の会場の回線・iPhone。
+
+### 20.9 GPU のある台（合成サーバ）の運用の設定（2026-12-06 の点検。利用者の指示で入れた）
+
+| 設定 | 置き場所 | 理由 |
+|---|---|---|
+| カーネルと NVIDIA のドライバを、自動更新（unattended-upgrades）の対象から外す | `/etc/apt/apt.conf.d/51ltcs-relay-hold-kernel-gpu`（`Unattended-Upgrade::Package-Blacklist` に `linux-image`・`linux-headers`・`linux-modules`・`linux-generic`・`linux-virtual`・`nvidia-`・`libnvidia-`・`xserver-xorg-video-nvidia`） | 自動で入ると、再起動するまでカーネルの部品とライブラリの版が食い違い、GPU の符号化が使えなくなるおそれがある（サーバ合成が止まる）。ほかのパッケージの自動更新は、そのまま |
+| GPU の常駐モード（persistence mode）を有効にする | `/etc/systemd/system/nvidia-persistenced.service.d/ltcs-persistence.conf`（配布の `--no-persistence-mode` を `--persistence-mode` に替える） | だれも GPU を使っていない間もドライバの状態を保つ。待機明けの最初の符号化の立ち上がりが速い |
+| 合成プログラムのメモリの上限 | `stage-compositor.service` の `MemoryMax=3G` | ふだんは 0.3〜0.4 GB。暴走しても、同じ機械の LiveKit を巻き込まずに、合成プログラムだけが起動し直される（その間は端末合成） |
+
+- **カーネルと GPU のドライバの更新は、手で行う**（使っていない時間に）: `sudo apt update && sudo apt full-upgrade && sudo reboot`。再起動の後、`nvidia-smi` で GPU が見えること・`sudo ltcs-relay status` で常駐がそろっていることを確かめる。自動更新から外したので、放っておくとカーネルの修正が入らない。月に 1 回ほど行う。
+- 確かめ方: `apt-config dump | grep Package-Blacklist`、`sudo unattended-upgrade --dry-run --debug`（`skipping blacklisted package …` と出る）、`nvidia-smi --query-gpu=persistence_mode --format=csv`（`Enabled`）。

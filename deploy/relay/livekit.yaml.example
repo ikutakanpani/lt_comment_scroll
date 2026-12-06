@@ -1,0 +1,34 @@
+# LiveKit（LT の中継サーバ）の設定の見本。/etc/livekit/livekit.yaml（root:livekit 0640）
+# 合図の口（7880）は 127.0.0.1 だけで待ち、外からは前段（Caddy。443）を通す。
+port: 7880
+bind_addresses:
+  - 127.0.0.1
+rtc:
+  tcp_port: 7881
+  port_range_start: 50000
+  port_range_end: 60000
+  use_external_ip: false
+  node_ip: <この機械のグローバル IP>
+# 内蔵の TURN（TLS）。UDP も TCP 7881 も通らない回線（443 しか出られない会場・社内 LAN）の端末のための道。
+# TLS は前段（caddy-l4）がほどき、ここ（5349）へは TLS なしで届く（external_tls）。5349 は外へ開けない。
+# 端末へは、いつも turns:<domain>:443 を案内する（LiveKit の決まり）。domain は、前段の証明書のホスト名と同じにする。
+turn:
+  enabled: true
+  domain: <この中継サーバのホスト名>
+  tls_port: 5349
+  external_tls: true
+keys:
+  <API Key>: <API Secret>
+webhook:
+  api_key: <API Key>
+  urls:
+    - https://<LT のホスト名>/api/livekit/webhook
+logging:
+  level: info
+# 受ける側（合成プログラム・端末）が、届いた絵を待たずに出す（遅延を小さくする。回線のゆれは、そのまま絵のゆれになる）。
+# サーバ合成の遅延を詰めたいときに（doc/v2/16_server_compose.md §13.2）。min・max は 0 のまま使う（max を上げると絵が欠けた）。
+#room:
+#  playout_delay:
+#    enabled: true
+#    min: 0
+#    max: 0

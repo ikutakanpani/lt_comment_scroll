@@ -4,7 +4,9 @@
 // v1 のコントロールキーは廃止。ログインした大会管理者（第 2 段階は担当の運営スタッフ）だけが開ける（event.operate）。
 // 仕様: doc/v2/06_api_realtime.md §4.3・§4.5、01_requirements.md §4.9
 // 並べ方（09 §3.2）: PC は左に演目の表、右に「いま表示中」「配信デバイスの状況」「外部 PIP」「ステージ URL」。
-import { api, applyTheme, ask, bindControlLink, connectSocket, el, errorMessage, isEnterKey, loadEvent, makeThemeToggle, pageContext, toaster } from './common.js';
+// 演者映像（14 §8.1）: トラックの設定で「使う」のときだけ、表の下に「演者映像」の行（入力・カメラ入力のウィンドウ・プレビュー・
+// カメラ割込み）、演目の行に「演者PIP」、右の欄に「演者 PIP オーバーレイ」を出す。使わないトラックでは今までどおり何も出さない。
+import { api, applyTheme, ask, bindControlLink, connectSocket, el, errorMessage, isEnterKey, loadEvent, makeThemeToggle, openToolWindow, pageContext, toaster } from './common.js';
 
 const ctx = pageContext();
 
@@ -20,6 +22,8 @@ const state = {
   memoDrafts: {},      // 入力中のメモ（まだ保存していない分）
   qrVisible: false,
   overlay: null,       // トラックの PIP の状態 { deviceId, hasImage, version, x,y,w,h, lockGeometry, imageUrl }
+  camera: null,        // トラックの演者映像の状態（track:join の camera・camera:update。使わないトラックは enabled: false）
+  compose: null,       // サーバ合成の状態（track:join の compose・track:compose。合成トラックでなければ server: false。16 §7.2）
   joinGen: 0,          // 入室の世代（入り直すたびに進める。古い接続・古い試みの応答は捨てる）
   retryTimer: null,    // 応答なし（TIMEOUT）のときの入り直し
   resync: false,       // 次に入れたとき、演目・配信の状態・デバイスも取り直す（切断・応答なしの後）
@@ -80,7 +84,8 @@ async function toggleQr() {
 }
 
 function sourceSelect(p) {
-  const nanokvms = state.devices.filter((d) => d.kind === 'nanokvm');
+  // 演者映像に選ばれている NanoKVM は、演目の入力ソースに出さない（用途を分ける。14 §5.2）
+  const nanokvms = state.devices.filter((d) => d.kind === 'nanokvm' && !d.cameraTrackId);
   const opts = [el('option', { text: '画面共有', attrs: { value: 'screen' } })];
   for (const d of nanokvms) {
     const live = d.live === undefined ? '' : (d.live ? ' ●LIVE' : ' ○');
@@ -164,7 +169,14 @@ function programRow(p, index) {
     attrs: { type: 'button', 'aria-label': `${p.title} の PIP：${p.overlayVisible ? '表示中' : '非表示'}` },
     on: { click: () => toggleOverlayVisible(p) },
   });
-  const srcCell = el('td', { class: 'ctl-src' }, [sel, el('div', { class: 'ctl-pip' }, [pipBtn])]);
+  // 演者 PIP（演者のカメラ映像を重ねる。トラックで「使う」のときだけ。書き方は PIP のボタンと同じ）
+  const camPipBtn = state.camera && state.camera.pipEnabled ? el('button', {
+    class: `btn small${p.cameraPipVisible ? ' on' : ' ghost'}`,
+    text: `演者PIP ${p.cameraPipVisible ? '表示中' : '非表示'}`,
+    attrs: { type: 'button', 'aria-label': `${p.title} の演者 PIP：${p.cameraPipVisible ? '表示中' : '非表示'}` },
+    on: { click: () => toggleCameraPip(p) },
+  }) : null;
+  const srcCell = el('td', { class: 'ctl-src' }, [sel, el('div', { class: 'ctl-pip' }, [pipBtn, camPipBtn])]);
   // 「表示」は行ごとに並ぶので塗らない（枠と文字の色。09 §3.3）。表示中の演目だけ緑（いまの状態）
   const displayBtn = isActive
     ? el('button', { class: 'btn small on', text: '表示中', attrs: { type: 'button', disabled: '' } })
@@ -253,7 +265,8 @@ function renderPrograms() {
 
 function renderDevices() {
   const box = document.getElementById('c-devices');
-  const nanokvms = state.devices.filter((d) => d.kind === 'nanokvm');
+  // 演者映像に選ばれている NanoKVM は、ここには並べない（「演者映像」の行で見る）
+  const nanokvms = state.devices.filter((d) => d.kind === 'nanokvm' && !d.cameraTrackId);
   if (!nanokvms.length) {
     box.replaceChildren(el('span', { class: 'muted', text: 'この大会に括り付けた NanoKVM はありません（テナント管理で括り付けてください）。' }));
     return;
@@ -306,6 +319,104 @@ async function toggleOverlayVisible(p) {
   if (fail(res)) return;
   p.overlayVisible = res.visible;
   renderPrograms();
+}
+
+// ===== 演者映像（14 §8.1）=====
+function cameraSrcValue(c) {
+  return c && c.source.kind === 'device' && c.source.deviceId ? `dev:${c.source.deviceId}` : 'browser';
+}
+// サーバ合成の状態（合成トラックのときだけ札を出す。稼働中か、端末合成で表示中か（理由つき）。16 §7.2）
+function renderCompose() {
+  const pill = document.getElementById('c-compose');
+  const c = state.compose;
+  pill.classList.toggle('hidden', !(c && c.server));
+  if (!c || !c.server) return;
+  pill.textContent = c.active ? 'サーバ合成：稼働中' : 'サーバ合成：待機（端末合成で表示中）';
+  pill.title = c.active ? 'サーバで重ねた映像を、会場の画面へ送っています' : (c.reason || '');
+  pill.className = `pill ${c.active ? 'visible' : 'off'}`;
+}
+// 入り切りの知らせ・オンエアの変更の後に、理由つきで取り直す
+async function refreshCompose() {
+  if (!state.socket || !state.track || !(state.compose && state.compose.server)) return;
+  const r = await ask(state.socket, 'track:compose-status', { trackId: state.track.id });
+  if (r && r.compose) { state.compose = r.compose; renderCompose(); }
+}
+
+function renderCamera() {
+  const c = state.camera;
+  const on = !!(c && c.enabled);
+  document.getElementById('c-camera').classList.toggle('hidden', !on);
+  document.getElementById('c-campip').classList.toggle('hidden', !(c && c.pipEnabled));
+  // 演目の行に「PIP」「演者PIP」の 2 つが並ぶので、その列を広げる（縦に積んで表を長くしない）
+  document.querySelector('.ctl-table').classList.toggle('has-campip', !!(c && c.pipEnabled));
+  const cutNow = document.getElementById('c-cut-now');
+  cutNow.classList.toggle('hidden', !(c && c.cut));
+  if (!on) return;
+  // 配信の状態
+  const liveEl = document.getElementById('cm-live');
+  liveEl.textContent = c.live ? '● LIVE' : '未配信';
+  liveEl.className = c.live ? 'live-badge on' : 'pill off';
+  // 入力: ブラウザのカメラ / 大会に括り付けた NanoKVM（ほかのトラックの演者映像に選ばれているものは出さない）
+  const sel = document.getElementById('cm-source');
+  const kvms = state.devices.filter((d) => d.kind === 'nanokvm' && (!d.cameraTrackId || d.cameraTrackId === state.track.id));
+  const want = cameraSrcValue(c);
+  const sig = JSON.stringify([kvms.map((d) => [d.id, deviceName(d)]), want]);
+  if (sel.dataset.sig !== sig && document.activeElement !== sel) {
+    sel.dataset.sig = sig;
+    sel.replaceChildren(
+      el('option', { text: 'ブラウザのカメラ', attrs: { value: 'browser' } }),
+      ...kvms.map((d) => el('option', { text: `NanoKVM: ${deviceName(d)}`, attrs: { value: `dev:${d.id}` } })),
+    );
+    sel.value = want;
+  }
+  // 「カメラ入力を開く」はブラウザのカメラのときだけ
+  document.getElementById('cm-open').classList.toggle('hidden', c.source.kind !== 'browser');
+  // カメラ割込み（トラックで「使う」のときだけ。割込み中は目立つ色にする）
+  const cut = document.getElementById('cm-cut');
+  cut.classList.toggle('hidden', !c.cutEnabled);
+  cut.textContent = c.cut ? 'カメラ割込み中' : 'カメラ割込み';
+  cut.classList.toggle('cut-on', !!c.cut);
+  cut.classList.toggle('ghost', !c.cut);
+  cut.setAttribute('aria-pressed', c.cut ? 'true' : 'false');
+  // Stream Deck の 3 段目の役割
+  const row2 = document.getElementById('cp-row2');
+  if (document.activeElement !== row2) row2.value = c.deckRow2;
+}
+/** 演者映像の状態が変わった（設定で演者 PIP を使う・使わないが変わると、演目の行のボタンも変わる） */
+function applyCamera(camera) {
+  const before = state.camera;
+  state.camera = camera;
+  renderCamera();
+  if (!before || before.pipEnabled !== camera.pipEnabled) renderPrograms();
+}
+async function cameraOp(event, payload, done) {
+  const res = await ask(state.socket, event, { trackId: state.track.id, ...payload });
+  if (fail(res)) { renderCamera(); return false; }
+  applyCamera(res.camera);
+  if (done) showMessage(done);
+  return true;
+}
+async function setCameraSource(val) {
+  const sel = document.getElementById('cm-source');
+  delete sel.dataset.sig; // 断られたら、選択を元に戻すために描き直す
+  sel.blur();
+  const body = val.startsWith('dev:') ? { kind: 'device', deviceId: val.slice(4) } : { kind: 'browser' };
+  if (await cameraOp('track:camera-source', body, '演者映像の入力を切り替えました。')) refreshDevices({ force: true });
+}
+async function toggleCut() {
+  const c = state.camera;
+  if (!c) return;
+  if (!c.cut && !c.live) showMessage('演者映像が未配信です。映像が届くまで、会場の画面は今のままです。', true);
+  await cameraOp('track:set-camera-cut', { on: !c.cut });
+}
+async function toggleCameraPip(p) {
+  const res = await ask(state.socket, 'program:set-camera-pip', { programId: p.id, visible: !p.cameraPipVisible });
+  if (fail(res)) return;
+  p.cameraPipVisible = res.visible;
+  renderPrograms();
+}
+function openCameraWindow() {
+  openToolWindow(ctx.trackPage(state.track.slug, 'camera'), 'camera');
 }
 
 // ===== 切替 =====
@@ -362,12 +473,13 @@ async function refresh(tries = 0) {
 async function refreshDevices({ force = false } = {}) {
   try {
     const { devices } = await api(`${ctx.apiBase}/devices`);
-    const sig = JSON.stringify(devices.map((d) => [d.id, d.name, d.code, d.kind, d.status, d.live]));
+    const sig = JSON.stringify(devices.map((d) => [d.id, d.name, d.code, d.kind, d.status, d.live, d.cameraTrackId || null]));
     state.devices = devices;
     if (!force && sig === state.devicesSig) return;
     state.devicesSig = sig;
     renderDevices();
     renderOverlay();
+    renderCamera();
     renderPrograms(); // ソースの select の LIVE 表記を更新
   } catch (e) {
     // 権限・一時的な失敗は致命的でないので黙って無視（状況欄は前のまま）
@@ -402,14 +514,20 @@ function openMultiview() {
 function openOverlayEditor() {
   window.open(ctx.trackPage(state.track.slug, 'overlay-edit'), `ltcs_oe_${state.track.id}`, 'width=1100,height=760,noopener');
 }
-// kind: 'screen' は演目の画面共有（実効のソースによらない。POST /api/livekit/preview-token の kind）
-function openPreview({ programId, deviceId, kind, label }) {
+// 演者 PIP の配置・切り抜きの編集（外部 PIP の編集とは別のウィンドウ。14 §8.4）
+function openCameraEditor() {
+  window.open(ctx.trackPage(state.track.slug, 'camera-edit'), `ltcs_ce_${state.track.id}`, 'width=1100,height=760,noopener');
+}
+// kind: 'screen' は演目の画面共有（実効のソースによらない。POST /api/livekit/preview-token の kind）。camera: トラックの演者映像
+function openPreview({ programId, deviceId, kind, label, camera = false }) {
   const q = new URLSearchParams();
-  if (deviceId) q.set('deviceId', deviceId);
+  if (camera) q.set('camera', '1');
+  else if (deviceId) q.set('deviceId', deviceId);
   else q.set('programId', programId);
   if (kind) q.set('kind', kind);
   if (label) q.set('label', label);
-  window.open(`${ctx.trackPage(state.track.slug, 'preview')}?${q.toString()}`, `ltcs_pv_${deviceId || programId}`, 'width=960,height=620,noopener');
+  const name = camera ? `cam_${state.track.id}` : (deviceId || programId);
+  window.open(`${ctx.trackPage(state.track.slug, 'preview')}?${q.toString()}`, `ltcs_pv_${name}`, 'width=960,height=620,noopener');
 }
 
 // ===== Stream Deck（この画面で動かす。v1 の doc/02_design/deck_controller_spec.md）=====
@@ -535,6 +653,8 @@ async function join() {
   state.viewerVideo = t.track.viewerVideo !== false;
   renderViewerVideo();
   state.overlay = t.track.overlay;
+  state.camera = t.track.camera || null;
+  state.compose = t.track.compose || null;
   // 運用者だけの情報（運用メモ）。以後の更新は program:memo で届く
   const c = await ask(s, 'control:join', { trackId: state.track.id });
   if (gen !== state.joinGen) return;
@@ -546,6 +666,8 @@ async function join() {
   mainBox.classList.remove('hidden');
   renderPrograms();
   renderOverlay();
+  renderCamera();
+  renderCompose();
   renderQr();
   if (state.resync) {
     state.resync = false;
@@ -571,6 +693,7 @@ function bindSocket() {
     if (!ours(x.trackId)) return;
     touchPrograms();
     state.onAirId = x.programId;
+    refreshCompose(); // サーバ合成の理由（オンエア中の演目がありません など）を取り直す
     if (x.program) {
       const p = state.programs.find((r) => r.id === x.program.id);
       if (p) Object.assign(p, x.program);
@@ -594,6 +717,19 @@ function bindSocket() {
     if (p) { touchPrograms(); p.overlayVisible = visible; renderPrograms(); }
   });
   s.on('track:qr', (x) => { if (ours(x.trackId)) { state.qrVisible = !!x.visible; renderQr(); } });
+  // 演者映像（設定・入力・位置・割込みの変化／配信の状態／演目ごとの演者 PIP の表示）
+  s.on('camera:update', (c) => { if (c && ours(c.trackId)) applyCamera(c); });
+  s.on('track:compose', (x) => {
+    if (!x || !ours(x.trackId) || !state.compose) return;
+    state.compose = { ...state.compose, active: !!x.active };
+    renderCompose();
+    refreshCompose(); // 理由を取り直す
+  });
+  s.on('camera:live', (x) => { if (x && ours(x.trackId) && state.camera) { state.camera = { ...state.camera, live: !!x.live }; renderCamera(); } });
+  s.on('camera:pip-visible', ({ programId, visible }) => {
+    const p = state.programs.find((x) => x.id === programId);
+    if (p) { touchPrograms(); p.cameraPipVisible = visible; renderPrograms(); }
+  });
   // 並び替え（ほかの端末・Stream Deck からの変更にも追従）
   s.on('programs:order', (x) => {
     if (!ours(x.trackId) || !Array.isArray(x.order)) return;
@@ -659,7 +795,14 @@ async function main() {
   document.getElementById('c-refresh').addEventListener('click', () => { refresh(); refreshDevices(); });
   document.getElementById('c-url-display').addEventListener('click', (e) => copyText(e.currentTarget.textContent));
   document.getElementById('c-url-live').addEventListener('click', (e) => copyText(e.currentTarget.textContent));
-  document.getElementById('o-popout').addEventListener('click', openOverlayEditor);
+  document.getElementById('o-popout').addEventListener('click', () => openOverlayEditor());
+  // 演者映像
+  document.getElementById('cm-source').addEventListener('change', (e) => setCameraSource(e.currentTarget.value));
+  document.getElementById('cm-open').addEventListener('click', openCameraWindow);
+  document.getElementById('cm-preview').addEventListener('click', () => openPreview({ camera: true, label: '演者映像' }));
+  document.getElementById('cm-cut').addEventListener('click', toggleCut);
+  document.getElementById('cp-popout').addEventListener('click', openCameraEditor);
+  document.getElementById('cp-row2').addEventListener('change', (e) => cameraOp('track:deck-row2', { role: e.currentTarget.value }, 'Stream Deck の 3 段目の役割を変えました。'));
   document.getElementById('o-device').addEventListener('change', (e) => setOverlayDevice(e.currentTarget.value));
   document.getElementById('c-qr').addEventListener('click', toggleQr);
   document.getElementById('c-deck').addEventListener('click', toggleDeck);

@@ -71,6 +71,9 @@ function pageRoutes({ authz, publicDir, pools, log = console }) {
   router.get(`${E}/tr/:track/multiview`, page('event.operate'), send('multiview.html'));
   router.get(`${E}/tr/:track/preview`, page('event.operate'), send('preview.html'));
   router.get(`${E}/tr/:track/overlay-edit`, page('event.operate'), send('overlay-edit.html'));
+  // 演者映像のカメラ入力（会場コントロールから小さい別のウィンドウで開く。カメラを使えるのはこの画面だけ。14 §5.1）
+  router.get(`${E}/tr/:track/camera`, page('event.operate'), send('camera.html'));
+  router.get(`${E}/tr/:track/camera-edit`, page('event.operate'), send('camera-edit.html')); // 演者 PIP の配置・切り抜き（14 §8.4）
   // 演目を指定した画面
   router.get(`${E}/p/:program/live`, page('event.view'), send('live.html'));
   router.get(`${E}/p/:program/display`, page('event.view'), send('display.html'));

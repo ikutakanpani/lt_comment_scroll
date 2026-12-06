@@ -14,7 +14,7 @@
 </head>
 <body data-shell data-shell-window>
   <!-- 会場コントロールは PC ではトラックごとの別のウィンドウで開く（枠＝左のメニュー・下のタブは出さない。テーマの切り替えは上。09 §3.1）。
-       PC（1100px 以上）は左に演目の表、右に「いま表示中」「配信デバイスの状況」「外部 PIP」「ステージ URL」（右はスクロールしても残る）。
+       PC（1100px 以上）は左に演目の表（下に演者映像）、右に「いま表示中」「配信デバイスの状況」「外部 PIP」「演者 PIP」「ステージ URL」（右はスクロールしても残る）。
        狭い画面は 1 列で、いま表示中・配信デバイス → 演目の表 → PIP・ステージ URL の順。09 §3.2 -->
   <main class="admin-wrap wide">
     <div class="head">
@@ -42,6 +42,21 @@
             <tbody id="c-rooms"></tbody>
           </table>
         </div>
+        <!-- 演者映像（演者を写すカメラ。演目ではないので、表の外・一番下に置く。トラックの設定で「使う」のときだけ出す。14 §8.1） -->
+        <div id="c-camera" class="ctl-camera hidden" role="group" aria-label="演者映像">
+          <div class="ctl-camera-name">
+            <strong>演者映像</strong>
+            <span id="cm-live" class="pill off">未配信</span>
+          </div>
+          <label class="ops-field ctl-camera-src">入力
+            <select id="cm-source" aria-label="演者映像の入力"></select>
+          </label>
+          <div class="ctl-camera-act">
+            <button id="cm-open" class="btn ghost small" type="button">カメラ入力を開く</button>
+            <button id="cm-preview" class="btn ghost small" type="button">プレビュー</button>
+            <button id="cm-cut" class="btn ghost small hidden" type="button" aria-pressed="false">カメラ割込み</button>
+          </div>
+        </div>
       </section>
 
       <!-- 右: 操作の欄 -->
@@ -49,6 +64,8 @@
         <section class="card ops-before ctl-now" aria-labelledby="c-now-h">
           <h3 id="c-now-h">いま表示中</h3>
           <div id="c-active" class="ctl-active">—</div>
+          <span id="c-cut-now" class="pill cut hidden">カメラ割込み中</span>
+          <span id="c-compose" class="pill off hidden"></span>
           <span id="c-viewer-video" class="pill hidden" title="大会の管理・テナント管理の設定（トラック → 大会 → テナントの順）"></span>
           <div class="ctl-buttons">
             <button id="c-multiview" class="btn ghost small" type="button">一括プレビュー</button>
@@ -77,6 +94,21 @@
               </label>
               <button id="o-popout" class="btn ghost small" type="button">実映像で配置を編集</button>
             </div>
+          </div>
+        </section>
+
+        <!-- 演者 PIP（演者映像を小さく重ねる。トラックの設定で演者 PIP を「使う」のときだけ出す。14 §8.1） -->
+        <section id="c-campip" class="card hidden" aria-labelledby="c-campip-h">
+          <h3 id="c-campip-h">演者 PIP オーバーレイ</h3>
+          <p class="muted ops-hint">演者のカメラ映像を会場映像に重ねます。表示の切り替えは、表の「演者PIP」で。</p>
+          <div class="ctl-campip">
+            <button id="cp-popout" class="btn ghost small" type="button">実映像で配置・切り抜きを編集</button>
+            <label class="ops-field">Stream Deck の 3 段目
+              <select id="cp-row2" aria-label="Stream Deck の 3 段目の役割">
+                <option value="source">入力ソース</option>
+                <option value="camera_pip">演者 PIP</option>
+              </select>
+            </label>
           </div>
         </section>
 

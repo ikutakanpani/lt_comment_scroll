@@ -5,8 +5,11 @@
 //   画面向け（CSRF の対象。テナントの文脈で読む）:
 //     POST publish-token   {programId}                program.publish   演目の中継サーバ・画面共有の部屋
 //     POST view-token      {programId} | {trackId}    event.view        演目の実効ソース（画面共有か NanoKVM か）の部屋
+//                          {trackId, kind: 'camera'}  event.view        トラックの演者映像（ブラウザのカメラか NanoKVM か。14 §10.2）
+//     POST camera-token    {trackId}                  event.operate     演者映像の送出（ブラウザのカメラ。トラックの中継サーバ）
 //     POST preview-token   {programId, kind?} | {deviceId, trackId}  event.operate  1 ソースのプレビュー（短い期限）。
 //                          kind: 'screen' は演目の画面共有の部屋（実効ソースによらない。会場コントロールの行の「プレビュー」）
+//                          {trackId, kind: 'camera'} はトラックの演者映像
 //     POST multiview-token {trackId}                  event.operate     一括プレビュー（需要を延ばす・中継サーバごとの接続情報）
 //     POST devices-status  {eventId}                  event.devices_view 括り付けた入力デバイスと NanoKVM の配信中
 //   機器・サービス向け（CSRF の対象外。応答の形は v1 と同じ。現場の機器の設定を変えない）:
@@ -66,14 +69,51 @@ function livekitRoutes(deps) {
     });
   }));
 
-  // ===== 視聴（演目、またはトラックのオンエア）=====
+  // ===== 演者映像の送出（ブラウザのカメラ。会場コントロールを開ける人だけ。14 §5.1）=====
+  router.post('/camera-token', perm('event.operate', byTrack), asyncHandler(async (req, res) => {
+    const target = await inTenant(req, (q) => media.cameraTarget(q, req.resource.track.id));
+    if (!target) throw errors.conflict('このトラックでは演者映像を使いません（大会の管理のトラックの設定）');
+    if (target.track.camera_source_kind !== 'browser') {
+      throw errors.conflict('このトラックの演者映像の入力は NanoKVM です（会場コントロールで「ブラウザのカメラ」に切り替えてください）');
+    }
+    const { server, source, track } = target;
+    res.json({
+      url: server.wsUrl,
+      // 音声は送らない（カメラのマイクで会場の音を拾わない。サーバ全体の MEDIA_PUBLISH_AUDIO にも従わない）
+      token: tokens.cameraToken(server, track.id, `camera ${track.name}`),
+      room: source.room,
+    });
+  }));
+
+  // ===== 視聴（演目、またはトラックのオンエア。kind: 'camera' はトラックの演者映像）=====
   const byProgramOrTrack = (req) => (body(req).programId !== undefined ? byProgram(req) : byTrack(req));
   router.post('/view-token', perm('event.view', byProgramOrTrack), asyncHandler(async (req, res) => {
+    const kind = body(req).kind ?? null;
+    if (kind !== null && (!['camera', 'stage'].includes(kind) || body(req).programId !== undefined)) {
+      throw errors.validation({ kind: "'camera'（トラックの演者映像）・'stage'（サーバ合成の完成映像）のどちらか（trackId と一緒に）か、指定なし" });
+    }
     // 一般参加者への映像の公開が OFF のトラック: 運営（event.operate）と会場の機器（キオスク）だけに出す（07 §17）
     const staff = req.principal.kind === 'device' || authz.can(req.principal, 'event.operate', req.resource);
     if (!staff) {
       const open = await inTenant(req, async (q) => (await viewerVideoOfTracks(q, { trackIds: [req.resource.track.id] })).get(req.resource.track.id));
       if (open === false) throw errors.videoClosed();
+    }
+    // サーバ合成の完成映像（16 §7.1）。サーバ合成でない瞬間は 409（画面は端末合成として取り直す）
+    if (kind === 'stage') {
+      const t = media.compose ? media.compose.target(req.resource.track.id) : null;
+      if (!t) throw new ApiError(409, 'CONFLICT', 'いまはサーバ合成ではありません');
+      return res.json({ url: t.server.wsUrl, token: tokens.viewToken(t.server, t.room, `stage ${req.resource.track.name}`), room: t.room, composed: true });
+    }
+    if (kind === 'camera') {
+      const cam = await inTenant(req, (q) => media.cameraTarget(q, req.resource.track.id));
+      if (!cam) throw errors.notFound('このトラックでは演者映像を使いません');
+      return res.json({
+        url: cam.server.wsUrl,
+        token: tokens.viewToken(cam.server, cam.source.room, `camera ${cam.track.name}`),
+        room: cam.source.room,
+        sourceId: cam.source.sourceId,
+        sourceKind: cam.source.kind,
+      });
     }
     const target = await inTenant(req, async (q) => {
       let programId = req.resource.program ? req.resource.program.id : null;
@@ -101,12 +141,22 @@ function livekitRoutes(deps) {
   //   {programId, kind: 'screen'} 演目の画面共有の部屋（入力ソースが NanoKVM でも。会場コントロールの行の「プレビュー」で、
   //                               切り替える前に発表者の画面を確かめる。v1 と同じ）
   //   {deviceId, trackId}         トラックの大会に括り付けた NanoKVM（会場コントロールの「配信デバイスの状況」）
-  const byPreviewTarget = (req) => (body(req).deviceId !== undefined ? byTrack(req) : byProgram(req));
+  //   {trackId, kind: 'camera'}   トラックの演者映像（会場コントロールの「演者映像」の行・配置の編集。14 §8.3）
+  const byPreviewTarget = (req) => (body(req).deviceId !== undefined || body(req).kind === 'camera' ? byTrack(req) : byProgram(req));
   router.post('/preview-token', perm('event.operate', byPreviewTarget), asyncHandler(async (req, res) => {
     const b = body(req);
     const kind = b.kind ?? null;
+    if (kind === 'camera') {
+      if (b.deviceId !== undefined || b.programId !== undefined) throw errors.validation({ kind: "'camera' は trackId だけと一緒に" });
+      const cam = await inTenant(req, (q) => media.cameraTarget(q, req.resource.track.id));
+      if (!cam) throw errors.notFound('このトラックでは演者映像を使いません');
+      return res.json({
+        url: cam.server.wsUrl, token: tokens.previewToken(cam.server, cam.source.room, `preview camera ${cam.track.name}`),
+        room: cam.source.room, sourceId: cam.source.sourceId, sourceKind: cam.source.kind,
+      });
+    }
     if (kind !== null && (kind !== 'screen' || b.deviceId !== undefined)) {
-      throw errors.validation({ kind: "'screen'（演目の画面共有）か、指定なし（実効ソース）。NanoKVM の指定とは一緒に使えない" });
+      throw errors.validation({ kind: "'screen'（演目の画面共有）・'camera'（トラックの演者映像）か、指定なし（実効ソース）。NanoKVM の指定とは一緒に使えない" });
     }
     if (kind === 'screen') {
       const p = await inTenant(req, async (q) => (await q('SELECT id, title, media_server_id FROM programs WHERE id = $1',
@@ -156,8 +206,9 @@ function livekitRoutes(deps) {
   // ===== 入力デバイスの配信状態 =====
   router.post('/devices-status', perm('event.devices_view', byEvent), asyncHandler(async (req, res) => {
     const rows = await inTenant(req, async (q) => (await q(
-      `SELECT d.id, d.code, d.kind, d.name, d.status FROM devices d
+      `SELECT d.id, d.code, d.kind, d.name, d.status, ct.id AS camera_track_id FROM devices d
          JOIN device_event_bindings b ON b.device_id = d.id AND b.event_id = $1
+         LEFT JOIN tracks ct ON ct.event_id = b.event_id AND ct.camera_device_id = d.id
         ORDER BY d.kind, d.name, d.code`,
       [req.resource.event.id],
     )).rows);
@@ -165,6 +216,8 @@ function livekitRoutes(deps) {
       devices: rows.map((d) => ({
         id: d.id, code: d.code, kind: d.kind, name: d.name, status: d.status,
         live: d.kind === 'nanokvm' ? media.live.deviceStatus(d.code).live : null,
+        // 演者映像の入力に選ばれている NanoKVM（そのトラックの ID。演目の入力ソースの選択肢から外す。14 §5.2）
+        ...(d.kind === 'nanokvm' ? { cameraTrackId: d.camera_track_id || null } : {}),
       })),
     });
   }));
@@ -187,6 +240,34 @@ function livekitRoutes(deps) {
       token: tokens.deviceToken(server, d.code, d.name, d.keyGeneration),
       deviceId: d.code,
     });
+  }));
+
+  // ===== サーバ合成（合成サーバの合成プログラム。合成キーでどのサーバ用かを見分ける。16 §6）=====
+  const composeServerOf = async (req) => {
+    const m = /^Bearer\s+(.+)$/i.exec(req.get('Authorization') || '');
+    const server = m && media.compose ? await media.registry.findByComposeKey(m[1].trim()) : null;
+    if (!server) throw errors.forbidden();
+    if (!server.usable) throw new ApiError(503, 'MEDIA_SERVER_UNAVAILABLE', 'この中継サーバは停止中です');
+    return server;
+  };
+  router.post('/compose-jobs', asyncHandler(async (req, res) => {
+    // 相手が応答の前に居なくなった（合成プログラムが落ちた・回線が切れた）ら、待たせている問い合わせをすぐ解く
+    // （2026-12-06 の点検: waitMs まで「応答あり」に数えられ、端末合成へ戻るのが遅れた。16 §6.3）
+    const gone = new AbortController();
+    res.on('close', () => { if (!res.writableFinished) gone.abort(); });
+    const server = await composeServerOf(req);
+    const b = req.body || {};
+    // その機械の GPU の状態の報告（メトリクス画面。07 §18.5。形の違うものは捨てるだけ）
+    if (deps.metrics && b.gpu) deps.metrics.reportGpu(server.id, b.gpu);
+    const out = await media.compose.poll(server, { since: b.since ?? null, waitMs: b.waitMs, stats: b.stats, signal: gone.signal });
+    if (!gone.signal.aborted) res.json(out);
+  }));
+  router.get('/compose-overlay', asyncHandler(async (req, res) => {
+    const server = await composeServerOf(req);
+    const trackId = String(req.query.trackId || '');
+    const image = /^[0-9a-f-]{36}$/i.test(trackId) ? await media.compose.overlayImage(server, trackId.toLowerCase()) : null;
+    if (!image) throw errors.notFound();
+    res.set('Content-Type', 'image/webp').set('Cache-Control', 'no-store').send(image.buf);
   }));
 
   // ===== 縮小変換（中継サーバごとの変換プログラム。キーでどのサーバ用かを見分ける）=====

@@ -57,7 +57,7 @@ test('DB の版がコードと合わなければ起動しない（表が無い�
   await su.connect();
   try {
     await su.query('DELETE FROM schema_migrations WHERE version = (SELECT max(version) FROM schema_migrations)');
-    await assert.rejects(start({ env: envOf(old), log: quiet }), /DB の版が古いままです（未適用: 0006_guest_link_account\.sql）/);
+    await assert.rejects(start({ env: envOf(old), log: quiet }), /DB の版が古いままです（未適用: 0008_server_compose\.sql）/);
     await su.query("INSERT INTO schema_migrations (version, name, checksum) VALUES (9999, 'future', 'x')");
     await assert.rejects(start({ env: envOf(old), log: quiet }), /知らない版 9999/);
   } finally {

@@ -41,6 +41,8 @@ const { createOverlayImages } = require('../services/overlayImages');
 const NULL_LIVE = Object.freeze({
   statusOf: () => ({ live: false, startedAt: null }),
   isProgramLive: () => false,
+  deviceStatus: () => ({ live: false, startedAt: null }),
+  cameraStatus: () => ({ live: false, startedAt: null }),
   onChange: () => () => {},
 });
 
@@ -97,6 +99,7 @@ function principalKey(socket) {
  */
 function createRealtime(deps) {
   const { io, socketAuth, pools, bus, cipher, cfg, live = NULL_LIVE, log = console, opts = {} } = deps;
+  const compose = deps.media && deps.media.compose ? deps.media.compose : null; // サーバ合成（16）
   const overlayImages = deps.overlayImages || createOverlayImages();
   // ID → テナント・大会・トラック・演目・コメント（ltcs_system は authz の側に閉じる。認証の照合とは別のプールで引く）
   const resolve = createResolver(pools, { realtime: true });
@@ -214,7 +217,7 @@ function createRealtime(deps) {
   }
 
   const ctx = {
-    io, bus, log, cfg, cipher, live, inTenant, authorKey, reflow, handle, allow, can, need, join, leave, overlayImages,
+    io, bus, log, cfg, cipher, live, compose, inTenant, authorKey, reflow, handle, allow, can, need, join, leave, overlayImages,
     linkDeps: { cipher, publicOrigin: cfg.publicOrigin },
     notify: createNotify(bus),
     postBuckets: createBuckets({ burst: opts.postBurst ?? 5, perSec: opts.postPerSec ?? 1 }),
@@ -290,6 +293,13 @@ function createRealtime(deps) {
     if (s && s.eventId && s.programId) {
       io.to(rooms.event(s.eventId)).emit('live:status', { programId: s.programId, live: !!s.live, startedAt: s.live ? s.startedAt || null : null });
     }
+    // 演者映像（14 §10.3）: ブラウザのカメラはそのトラックへ、NanoKVM はそれを演者映像に選んでいるトラックへ
+    if (s && s.cameraTrackId) ctx.notify.cameraLive(s.cameraTrackId, s.live);
+    if (s && s.deviceCode) {
+      resolve.tracksUsingCameraDevice(s.deviceCode)
+        .then((ids) => { for (const id of ids) ctx.notify.cameraLive(id, s.live); })
+        .catch((e) => log.error(`[socket] 演者映像の知らせに失敗: ${e.message}`));
+    }
   });
 
   // オーバーレイ画像の変化（会場コントロールのクリア・W8 の受け取り）→ その送出元を使うトラックへ
@@ -297,6 +307,11 @@ function createRealtime(deps) {
   const offOverlay = overlayImages.onChange((deviceId) => {
     onOverlay(deviceId).catch((e) => log.error(`[socket] オーバーレイの知らせに失敗: ${e.message}`));
   });
+
+  // サーバ合成の入り切り（16 §6.3）→ トラックの画面へ
+  const offCompose = compose ? compose.onActiveChange((c) => {
+    io.to(rooms.track(c.trackId)).emit('track:compose', { trackId: c.trackId, active: !!c.active });
+  }) : () => {};
 
   bus.on(CHANNEL, onSend);
   bus.on('event.changed', onEventChanged);
@@ -307,6 +322,7 @@ function createRealtime(deps) {
     revalidate,
     overlayImages,
     close() {
+      offCompose();
       bus.off(CHANNEL, onSend);
       bus.off('event.changed', onEventChanged);
       bus.off('event.deleted', onEventDeleted);

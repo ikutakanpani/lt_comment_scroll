@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0f1419" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <title>カメラ入力 — LT Comment Scroll</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <!-- 演者映像のカメラ入力（会場コントロールから小さい別のウィンドウで開く。14 §5.1）。
+       このウィンドウが、PC につないだカメラ（UVC）の映像をトラックの演者映像として送る。枠（左のメニューなど）は出さない -->
+  <div id="cam-root" class="live-root cam-root">
+    <div class="display-head cam-head">
+      <div id="cam-title" class="dt">カメラ入力</div>
+      <span id="cam-live" class="live-badge">停止中</span>
+    </div>
+    <div id="cam-stage" class="live-stage">
+      <video id="cam-preview" class="live-frame" autoplay muted playsinline></video>
+      <div id="cam-wait" class="live-wait">読み込み中…</div>
+    </div>
+    <div class="cam-bar">
+      <label class="cam-field">カメラ
+        <select id="cam-device" aria-label="カメラ"></select>
+      </label>
+      <label class="cam-field">送る画質
+        <select id="cam-quality" aria-label="送る画質"></select>
+      </label>
+      <div class="cam-actions">
+        <button id="cam-start" class="btn" type="button" disabled>開始</button>
+        <button id="cam-stop" class="btn danger hidden" type="button">停止</button>
+      </div>
+      <span id="cam-stat" class="muted" role="status"></span>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script type="module" src="/js/camera.js"></script>
+</body>
+</html>

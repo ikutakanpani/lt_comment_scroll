@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#0f1419" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="/icons/favicon-32.png" sizes="32x32" type="image/png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <title>演者 PIP の配置 — LT Comment Scroll</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <!-- 演者 PIP の配置と切り抜きの編集（会場コントロールから別のウィンドウで開く。14 §8.4）。
+       「配置」: オンエア中の演目の映像の上で、演者 PIP の枠を動かす・大きさを変える。
+       「切り抜き」: 演者映像の全体の上で、出す範囲を四角で選ぶ。 -->
+  <div id="ce-root" class="live-root">
+    <div class="display-head">
+      <div id="ce-title" class="dt">演者 PIP の配置</div>
+      <span id="ce-live" class="live-badge">接続中…</span>
+    </div>
+    <div id="ce-stage" class="live-stage">
+      <div id="ce-wait" class="live-wait">接続中…</div>
+      <div id="ce-layer" class="overlay-edit-layer">
+        <div id="ce-box" class="overlay-pbox campip-editbox hidden">
+          <span class="o-handle o-handle-nw" data-h="nw"></span>
+          <span class="o-handle o-handle-ne" data-h="ne"></span>
+          <span class="o-handle o-handle-sw" data-h="sw"></span>
+          <span class="o-handle o-handle-se" data-h="se"></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="overlay-edit-bar">
+      <div class="ce-modes" role="group" aria-label="編集するもの">
+        <button id="ce-mode-pos" class="btn small on" type="button" aria-pressed="true">配置</button>
+        <button id="ce-mode-crop" class="btn ghost small" type="button" aria-pressed="false">切り抜き</button>
+      </div>
+      <div id="ce-status" class="muted">演者映像：—</div>
+      <span class="grow"></span>
+      <label class="o-field">X（左%）<input id="ce-x" type="number" min="0" max="100" step="1" /></label>
+      <label class="o-field">Y（上%）<input id="ce-y" type="number" min="0" max="100" step="1" /></label>
+      <label class="o-field">幅（%）<input id="ce-w" type="number" min="1" max="100" step="1" /></label>
+      <label id="ce-h-wrap" class="o-field hidden">高さ（%）<input id="ce-h" type="number" min="5" max="100" step="1" /></label>
+      <button id="ce-apply" class="btn small" type="button">適用</button>
+      <button id="ce-reset" class="btn ghost small" type="button">既定に戻す</button>
+      <span id="ce-msg" class="muted" role="status"></span>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script type="module" src="/js/camera-edit.js"></script>
+</body>
+</html>

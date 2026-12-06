@@ -265,6 +265,32 @@ function serverRow(s) {
       reloadAll().catch((e) => say(failText(e)));
     }
   };
+  // 合成キー（サーバ合成の合成プログラム用。16 §6.1）
+  const issueComposeKey = async () => {
+    const again = s.has_compose_key ? '前のキーは使えなくなります（合成プログラムの設定も入れ替えが要ります）。' : 'このサーバを既定にしたトラックは、合成プログラムが動いていればサーバ合成になります。';
+    if (!confirm(`「${s.name}」の合成キー（サーバ合成の合成プログラム用）を発行しますか？ ${again}`)) return;
+    const r = await call(() => api(`/api/sys/media-servers/${s.id}/compose-key`, { method: 'POST' }));
+    if (r) {
+      showOnce($('s-secret'), { title: `「${s.name}」の合成キー`, items: [{ label: '合成キー', value: r.composeKey }], note: 'この表示は 1 回だけです。合成プログラム（stage-compositor）の設定に写してください。' });
+      reloadAll().catch((e) => say(failText(e)));
+    }
+  };
+  const removeComposeKey = () => {
+    if (!confirm(`「${s.name}」の合成キーを消しますか？ このサーバはサーバ合成をしなくなり、トラックは端末合成に戻ります。`)) return;
+    run(() => api(`/api/sys/media-servers/${s.id}/compose-key`, { method: 'DELETE' }), '合成キーを消しました。');
+  };
+  const composeText = () => {
+    if (!s.has_compose_key) return 'サーバ合成 なし';
+    const c = st.compose;
+    if (!c) return 'サーバ合成 キーあり';
+    if (!c.alive) return 'サーバ合成 応答なし（端末合成で表示）';
+    // 合成プログラムの報告（仕事のトラックごとの fps。最後のエラーは、あるときだけ）と、同じキーで複数動いているようなときの印
+    const tracks = c.tracks || [];
+    const fps = tracks.filter((t) => typeof t.fps === 'number').map((t) => Math.round(t.fps));
+    const failed = tracks.find((t) => t.lastError);
+    return `サーバ合成 応答あり（合成中 ${c.active}／仕事 ${c.jobs}${fps.length ? `・${fps.join('/')} fps` : ''}）`
+      + `${c.multiple ? '・合成プログラムが複数' : ''}${failed ? `・エラー: ${[...failed.lastError].slice(0, 60).join('')}` : ''}`;
+  };
   const setStatus = (next) => {
     const warn = next === 'disabled' ? '停止すると、このサーバの演目の配信・視聴のトークンを出さなくなります。' : next === 'draining' ? '縮退中のサーバは、新しいトラックの振り分けに使いません。' : '';
     if (!confirm(`「${s.name}」を「${STATUS_LABELS.server[next]}」にしますか？ ${warn}`)) return;
@@ -278,6 +304,7 @@ function serverRow(s) {
       `配信中 ${st.live ?? '—'}${s.max_live_programs ? `（同時配信の目安 ${s.max_live_programs}）` : ''}`,
       `演目 ${s.program_count}`,
       `変換キー ${s.has_preview_key ? 'あり' : 'なし'}`,
+      composeText(),
       s.fallback_url ? `互換モード ${s.fallback_url}` : '互換モードなし',
       `使えるテナント: ${s.tenants.map((t) => `${t.slug}${t.isDefault ? '（既定）' : ''}`).join('・') || 'なし'}`,
       s.note ? `メモ: ${s.note}` : null,
@@ -291,6 +318,8 @@ function serverRow(s) {
       // 状態（使用中・縮退中・停止）の切り替え
       ...Object.keys(STATUS_LABELS.server).filter((k) => k !== s.status).map((k) => ({ label: `「${STATUS_LABELS.server[k]}」にする`, onClick: () => setStatus(k) })),
       { label: s.has_preview_key ? '変換キーを発行し直す' : '変換キーを発行', onClick: issueKey },
+      { label: s.has_compose_key ? '合成キーを発行し直す' : '合成キーを発行', onClick: issueComposeKey },
+      ...(s.has_compose_key ? [{ label: '合成キーを消す', onClick: removeComposeKey }] : []),
       {
         label: '削除',
         danger: true,

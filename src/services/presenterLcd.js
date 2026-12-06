@@ -6,6 +6,8 @@
 //   ライブラリの不具合で本体が止まらないように。本体はそのライブラリを読み込まない）。描画プロセスは見張り、落ちたら起動し直す。
 //   映す内容: 待機（オンエア無し）・投影中（演目の実効ソースが配信中。画面共有なら発表者、NanoKVM ならその機器）・投影停止、
 //   演目の題名、PIP の画像（トラックの送出元のデバイスの画像。演目の PIP の表示が ON のときだけ）。
+//   カメラ割込み中（14 §8.6）は、帯を「カメラ中」にする（発表者に、自分の画面が会場に出ていないことが分かるように。
+//   トラック追従の液晶と、演目固定でその演目がオンエアの液晶。演者 PIP は液晶には出さない）。
 //   描画プロセスへの画像の鍵（v1 は大会の ID）は、v2 ではオーバーレイ送出のデバイスの ID を使う（描画プロセスは中身を問わない）。
 //   作り直すのは、bus の stage.changed・event.changed・device.changed、配信中の変化、PIP の画像の変化と、1 秒ごと（取りこぼしの備え）。
 //   IOT_SCREEN_TOKEN・IOT_SCREEN_URL が無ければ何もしない（タイマーも子プロセスも持たない）。
@@ -24,6 +26,8 @@ const MAX_FAILED_STARTS = 5;
 const TARGETS_SQL = `
   SELECT d.id, d.iot_number, e.title AS event_title, od.id AS overlay_device_id,
          p.id AS program_id, p.title AS program_title, p.overlay_visible, p.source_kind,
+         (tr.camera_cut_enabled AND tr.camera_cut
+          AND (a.mode <> 'fixed_program' OR a.program_id = tr.on_air_program_id)) AS camera_cut,
          sd.code AS source_code, sd.kind AS source_device_kind, sd.status AS source_device_status
     FROM devices d
     JOIN tenants t ON t.id = d.tenant_id AND t.status = 'active'
@@ -66,7 +70,10 @@ function createPresenterLcd({ query, bus, live, overlayImages, cfg, log = consol
     const rows = (await query(TARGETS_SQL)).rows;
     return rows.map((r) => {
       if (!r.program_id) {
-        return { id: r.id, iot: r.iot_number, overlayKey: null, model: { state: 'wait', title: r.event_title, overlayVisible: false } };
+        return {
+          id: r.id, iot: r.iot_number, overlayKey: null,
+          model: { state: r.camera_cut ? 'camera' : 'wait', title: r.event_title, overlayVisible: false },
+        };
       }
       const kvm = r.source_kind === 'device' && r.source_device_kind === 'nanokvm' && r.source_device_status === 'active';
       const isLive = kvm ? live.deviceStatus(r.source_code).live : live.statusOf(r.program_id).live;
@@ -74,7 +81,7 @@ function createPresenterLcd({ query, bus, live, overlayImages, cfg, log = consol
         id: r.id,
         iot: r.iot_number,
         overlayKey: r.overlay_device_id || null,
-        model: { state: isLive ? 'live' : 'stop', title: r.program_title, overlayVisible: !!r.overlay_visible },
+        model: { state: r.camera_cut ? 'camera' : (isLive ? 'live' : 'stop'), title: r.program_title, overlayVisible: !!r.overlay_visible },
       };
     });
   }

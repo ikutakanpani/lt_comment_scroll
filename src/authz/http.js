@@ -56,6 +56,8 @@ function createResolver(pools, { realtime = false } = {}) {
     comment: (tenantSlug, eventSlug, commentId) => resolve.resolveComment(sq, tenantSlug, eventSlug, commentId),
     /** オーバーレイ送出を PIP の送出元にしているトラック（テナント・大会の slug つき） */
     tracksUsingOverlay: (deviceId) => resolve.tracksUsingOverlay(sq, deviceId),
+    /** NanoKVM（code）を演者映像の入力にしているトラックの ID（14 §10.3） */
+    tracksUsingCameraDevice: (code) => resolve.tracksUsingCameraDevice(sq, code),
     /** v1 の大会の slug → 今の URL の部品（v1 の URL の転送。W12） */
     legacyEvent: (slug) => resolve.resolveLegacySlug(sq, slug),
   });

@@ -18,6 +18,7 @@ function createRegistry({ load, decrypt, log = console, missReloadMs = 5000, now
   let byId = new Map();
   let byKey = new Map();
   let byPreview = new Map();
+  let byCompose = new Map();
   const broken = new Set(); // 復号できなかったサーバ（記録は 1 回）
   const listeners = new Set();
   let chain = Promise.resolve();
@@ -47,6 +48,8 @@ function createRegistry({ load, decrypt, log = console, missReloadMs = 5000, now
       status: row.status,
       maxLivePrograms: row.max_live_programs ?? null,
       hasPreviewKey: !!row.preview_key_hash,
+      /** 合成キーがある＝合成サーバ（16 §1） */
+      hasComposeKey: !!row.compose_key_hash,
       /** Secret を持っている（照合・Webhook ができる） */
       ready: !!secret,
       /** トークンを出せる */
@@ -54,6 +57,7 @@ function createRegistry({ load, decrypt, log = console, missReloadMs = 5000, now
     };
     Object.defineProperty(e, 'secret', { value: secret, enumerable: false });
     Object.defineProperty(e, 'previewKeyHash', { value: row.preview_key_hash ? Buffer.from(row.preview_key_hash).toString('hex') : null, enumerable: false });
+    Object.defineProperty(e, 'composeKeyHash', { value: row.compose_key_hash ? Buffer.from(row.compose_key_hash).toString('hex') : null, enumerable: false });
     return Object.freeze(e);
   }
 
@@ -64,16 +68,19 @@ function createRegistry({ load, decrypt, log = console, missReloadMs = 5000, now
       const nextId = new Map();
       const nextKey = new Map();
       const nextPreview = new Map();
+      const nextCompose = new Map();
       for (const row of rows) {
         const e = entryOf(row);
         nextId.set(e.id, e);
         nextKey.set(e.apiKey, e);
         if (e.previewKeyHash) nextPreview.set(e.previewKeyHash, e);
+        if (e.composeKeyHash) nextCompose.set(e.composeKeyHash, e);
       }
       const lost = [...byId.values()].filter((old) => old.ready && !(nextId.get(old.id) && nextId.get(old.id).ready)).map((old) => old.id);
       byId = nextId;
       byKey = nextKey;
       byPreview = nextPreview;
+      byCompose = nextCompose;
       loadedOnce = true;
       for (const fn of listeners) {
         try {
@@ -115,6 +122,9 @@ function createRegistry({ load, decrypt, log = console, missReloadMs = 5000, now
     /** 縮小変換のサービスキー（平文）で引く。 */
     findByPreviewKey: (key) => (typeof key === 'string' && key.length >= 16 && key.length <= 256
       ? retry(() => byPreview.get(sha256hex(key)) || null) : Promise.resolve(null)),
+    /** 合成プログラムのキー（平文）で引く（16 §6.1）。 */
+    findByComposeKey: (key) => (typeof key === 'string' && key.length >= 16 && key.length <= 256
+      ? retry(() => byCompose.get(sha256hex(key)) || null) : Promise.resolve(null)),
     list: () => [...byId.values()],
     /** 台帳の変化（{lost: 使えなくなったサーバの ID}）。@returns {() => void} 止める関数 */
     onChange(fn) {

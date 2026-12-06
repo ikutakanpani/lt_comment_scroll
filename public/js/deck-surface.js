@@ -91,12 +91,13 @@ function drawKey(ctx, spec) {
 
 function drawStrip(ctx, spec) {
   ctx.clearRect(0, 0, STRIP_W, STRIP_H);
-  ctx.fillStyle = spec.live ? '#2a0f13' : '#0c1016';
+  // カメラ割込み中（spec.cut）は赤紫（「カメラ割込み」のキーと同じ色合い）。投影中は赤
+  ctx.fillStyle = spec.cut ? '#2a0f22' : (spec.live ? '#2a0f13' : '#0c1016');
   ctx.fillRect(0, 0, STRIP_W, STRIP_H);
   // --- 上段: 状態 / 演目名 / 時計 ---
   const topY = 24;
   ctx.textBaseline = 'middle';
-  ctx.fillStyle = spec.live ? '#ff6b7e' : '#9fb0c0';
+  ctx.fillStyle = spec.cut ? '#ff8ad0' : (spec.live ? '#ff6b7e' : '#9fb0c0');
   ctx.font = 'bold 30px system-ui, sans-serif'; ctx.textAlign = 'left';
   ctx.fillText(spec.state || '', 20, topY);
   // 時計（右）を先に測り、残りの幅に 演目名（＋運用メモ）を収める
@@ -117,6 +118,13 @@ function drawStrip(ctx, spec) {
   // --- 下段: ダイヤルの役割。上を横一直線で閉じ、縦の仕切り（隣と共有）で区切る。下線は無し ---
   const dials = spec.dials || [];
   const n = 6, segW = STRIP_W / n, segTop = 48;
+  // 区画の背景（spec.dialBg。動かす PIP の選択を色で示す: 外部 PIP＝緑・演者 PIP＝琥珀色）。線と文字より先に塗る
+  const dialBg = spec.dialBg || [];
+  for (let i = 0; i < n; i++) {
+    if (!dialBg[i]) continue;
+    ctx.fillStyle = dialBg[i];
+    ctx.fillRect(i * segW, segTop, segW, STRIP_H - segTop);
+  }
   ctx.strokeStyle = '#39424e'; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(0, segTop); ctx.lineTo(STRIP_W, segTop); ctx.stroke();                 // 上の横線（一直線で閉じる）
   for (let i = 1; i < n; i++) { ctx.beginPath(); ctx.moveTo(i * segW, segTop); ctx.lineTo(i * segW, STRIP_H); ctx.stroke(); }  // 縦の仕切り
@@ -125,7 +133,8 @@ function drawStrip(ctx, spec) {
   for (let i = 0; i < n; i++) {
     const flashing = spec.flash && spec.flash.index === i;
     ctx.font = flashing ? 'bold 26px system-ui, sans-serif' : '22px system-ui, sans-serif';
-    ctx.fillStyle = flashing ? '#46d39a' : '#aebccb';
+    // 背景を塗った区画は、文字を白にして読みやすくする
+    ctx.fillStyle = dialBg[i] ? (flashing ? '#ffffff' : '#eef3f8') : (flashing ? '#46d39a' : '#aebccb');
     const t = flashing ? String(spec.flash.text) : String(dials[i] || '');
     ctx.fillText(t.length > 10 ? t.slice(0, 9) + '…' : t, i * segW + segW / 2, cy);
   }

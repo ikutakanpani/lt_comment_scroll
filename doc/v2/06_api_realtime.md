@@ -1,7 +1,7 @@
 # v2 API とリアルタイム（契約）
 
 - status: approved
-- updated: 2026-12-04（第 12 版: ゲスト参加リンクの入口の組み合わせ（§2.1・§2.2・§2.4）、投稿者の ID とモデレーション用の投稿者の情報（§2.10）。第 11 版（2026-12-01）: セキュリティの点検（[../03_security/security_audit.md](../03_security/security_audit.md) §13.1.4）で直したことを反映 — エラーコード（§1）、本人確認と回復リンク（§2.1）、デバイスのキーの再発行・無効化・削除（§2.4）、PIP の画像の上限と送出元の状態（§2.5・§2.7・§4.4・§4.5）、投稿者の鍵は大会ごと（§2.5・§2.10・§4.5）、Socket の回数の制限と切断の理由（§2.10・§4.1・§4.3）。第 10 版（同日）: 点検の結果に合わせて、エラーコードの表（§1）・経路の表（§2）・知らせの宛先（§4.4・§4.5）を今の実装と後の決定にそろえた。第 9 版（2026-11-30）: W9 の管理画面のために足した応答（§2.12）を反映）
+- updated: 2026-12-06（第 13 版: 演者映像（演者 PIP・カメラ割込み）の API と Socket を足した（§2.6・§4.3〜§4.5。中身は [14](14_presenter_camera.md) §10・§12）。第 12 版（2026-12-04）: ゲスト参加リンクの入口の組み合わせ（§2.1・§2.2・§2.4）、投稿者の ID とモデレーション用の投稿者の情報（§2.10）。第 11 版（2026-12-01）: セキュリティの点検（[../03_security/security_audit.md](../03_security/security_audit.md) §13.1.4）で直したことを反映 — エラーコード（§1）、本人確認と回復リンク（§2.1）、デバイスのキーの再発行・無効化・削除（§2.4）、PIP の画像の上限と送出元の状態（§2.5・§2.7・§4.4・§4.5）、投稿者の鍵は大会ごと（§2.5・§2.10・§4.5）、Socket の回数の制限と切断の理由（§2.10・§4.1・§4.3）。第 10 版（同日）: 点検の結果に合わせて、エラーコードの表（§1）・経路の表（§2）・知らせの宛先（§4.4・§4.5）を今の実装と後の決定にそろえた。第 9 版（2026-11-30）: W9 の管理画面のために足した応答（§2.12）を反映）
 - related: [04_roles_permissions.md](04_roles_permissions.md)（権限 ID）、[03_accounts_auth.md](03_accounts_auth.md)、[07_media_servers.md](07_media_servers.md)、[08_devices.md](08_devices.md)
 
 ## 1. 共通
@@ -128,7 +128,7 @@
 | メソッド・パス | 権限 | 内容 | 段階 |
 |---|---|---|---|
 | `GET`・`PATCH /api/t/{tenant}/e/{event}/manage` | `event.manage` | 大会の情報・設定（応答の中身は §2.9・§2.12） | 1 |
-| `POST`・`PATCH`・`DELETE /api/t/{tenant}/e/{event}/tracks[/{id}]`・`PUT …/tracks/order` | `event.manage` | トラック（PATCH の `viewerVideo`: true・false・null（大会に従う）で一般参加者への映像の公開の上書き。PATCH の応答の `track` に、上書きの値 `viewerVideoSetting`（無ければ null）と実効の値 `viewerVideo` を入れる。[07](07_media_servers.md) §17） | 1 |
+| `POST`・`PATCH`・`DELETE /api/t/{tenant}/e/{event}/tracks[/{id}]`・`PUT …/tracks/order` | `event.manage` | トラック（PATCH の `viewerVideo`: true・false・null（大会に従う）で一般参加者への映像の公開の上書き。PATCH の応答の `track` に、上書きの値 `viewerVideoSetting`（無ければ null）と実効の値 `viewerVideo` を入れる。[07](07_media_servers.md) §17。PATCH で `defaultMediaServerId` と一緒に `movePrograms: true` を送ると、そのトラックのいまある演目も同じ中継サーバへ移す（配信中の演目は残す）。応答に `moved`（移した数）・`kept`（残した演目の題名）・`warnings`（移した先の同時配信の目安。演目の中継サーバを変えたときと同じ形。[07](07_media_servers.md) §3.1）。2026-12-06。[16](16_server_compose.md) §5） | 1 |
 | `POST`・`PATCH`・`DELETE /api/t/{tenant}/e/{event}/programs[/{id}]` | `event.manage` | 演目（PATCH でトラックの移動・中継サーバの変更も。`presenterEdit`: true・false・null（大会に従う）で発表者の編集の上書き。04 §4.6） | 1 |
 | `POST /api/t/{tenant}/e/{event}/programs/media-server` | `event.manage` | 中継サーバのまとめて付け替え（配信中は除外して結果を返す） | 2 |
 | `GET /api/t/{tenant}/e/{event}/member-search?q=` | `tenant.member_lookup` | 発表者・スタッフの候補（ニックネーム・一部を伏せたメール）。応答 `{members: [{userId, nickname, email}], more}`。**`q` が空なら有効なメンバーの全員**（一覧から選ぶ画面のため。2026-12-02。[09](09_portal_pwa.md) §7.10）。探し方はニックネームの一部か、メールアドレスの完全一致（前方一致では探さない。伏せたメールを復元させないため）。ニックネームの順で最大 300 件、続きがあれば `more: true`（画面は、打った文字で探させる） | 1 |
@@ -156,7 +156,10 @@
 | `POST /api/livekit/view-token {programId}` または `{trackId}` | `event.view`／割り当てたキオスク（W8） | 視聴 `{programId, url, token, room, sourceId, sourceKind}`。演目の実効ソース（画面共有か NanoKVM か）を解決し、そのサーバの URL を返す。`{trackId}` はオンエアの演目（待機なら `{programId: null}`）。画面は `url` と `room` で映像の切替（ダブルバッファ）を見分ける。トラックの一般参加者への映像の公開が OFF なら、運営（`event.operate`）とキオスク以外は `403 VIDEO_CLOSED`（[07](07_media_servers.md) §17） |
 | `POST /api/livekit/preview-token {programId, kind?}` または `{deviceId, trackId}` | `event.operate` | 1 ソースのプレビュー `{url, token, room, sourceId, sourceKind}`（30 分）。`{programId}` は演目の実効ソース（オーバーレイ編集）、`{programId, kind: "screen"}` は入力ソースによらず演目の画面共有の部屋（会場コントロールの行の「プレビュー」。v1 と同じ。2026-12-01）、NanoKVM はトラックの大会に括り付けたものだけ。`kind` が `"screen"` 以外・`deviceId` と一緒なら `400 VALIDATION_ERROR` |
 | `POST /api/livekit/multiview-token {trackId}` | `event.operate` | 一括プレビュー（需要を延長。既定 30 秒・`PREVIEW_DEMAND_TTL_MS`）。`{ttlSec, onAirProgramId, tiles, devices, servers: [{url, room, token}]}`（中継サーバごとの接続。[07](07_media_servers.md) §15）。変換キーがどのサーバにも無ければ `503 PREVIEW_UNCONFIGURED` |
-| `POST /api/livekit/devices-status {eventId}` | `event.devices_view` | 括り付けた入力デバイス `{devices: [{id, code, kind, name, status, live}]}`（`live` は NanoKVM だけ。ほかは null） |
+| `POST /api/livekit/devices-status {eventId}` | `event.devices_view` | 括り付けた入力デバイス `{devices: [{id, code, kind, name, status, live}]}`（`live` は NanoKVM だけ。ほかは null。NanoKVM には、演者映像に選ばれていればそのトラックの `cameraTrackId`。2026-12-06） |
+| `POST /api/livekit/camera-token {trackId}` | `event.operate` | 演者映像の送出（ブラウザのカメラ。2026-12-06）`{url, token, room}`。部屋は `lt-cam-<トラックID>`。使わないトラック・入力が NanoKVM のトラックは `409`（[14](14_presenter_camera.md) §10.2） |
+| `POST /api/livekit/view-token {trackId, kind: "camera"}`・`preview-token {trackId, kind: "camera"}` | `event.view`／`event.operate` | トラックの演者映像の視聴・プレビュー（2026-12-06）。視聴は、一般参加者への映像の公開が OFF なら `403 VIDEO_CLOSED`（上の視聴と同じ）。使わないトラックは `404`。一括プレビューの応答には `camera`（演者映像のタイル）が入る |
+| `POST /api/livekit/view-token {trackId, kind: "stage"}` | `event.view`／割り当てたキオスク | サーバ合成の完成映像の視聴 `{url, token, room: "lt-out-<トラックID>", composed: true}`（2026-12-06。[16](16_server_compose.md) §7.1）。一般参加者への映像の公開が OFF なら `403 VIDEO_CLOSED`（上の視聴と同じ）。そのトラックがいまサーバ合成でなければ `409 CONFLICT`（画面は端末合成として取り直す。入り直しの後の確かめにも使う） |
 
 ### 2.7 機器・サービス向け（**パス・認証・応答の形は v1 と同じ**。現場の機器の設定を変えない）
 
@@ -168,7 +171,9 @@
 | `GET /api/overlay/image.webp?v=` | 同 | このデバイスのいまの画像（無ければ 404・同じ版の再取得は 304。v1 の `…/overlay.webp` の代わり。2026-12-01） |
 | `POST /api/livekit/device-token` | デバイスキー（NanoKVM。`X-Device-Key` か本文の `{deviceId, key}`） | ホームの中継サーバの `{url, roomId, room, publishAudio, token, deviceId}`（v1 の形＋`room`）。トークンには、参加者の metadata としてキーの世代 `{"keyGen": …}` を入れる（応答の形と有効期間の 6 時間は変えない。2026-12-01。[08](08_devices.md) §8） |
 | `POST /api/livekit/preview-jobs` | サービスキー（中継サーバごと。`Authorization: Bearer`） | その中継サーバの変換ジョブ（v1 の形。知らないキーは 403、停止中のサーバは 503）。本文に `host`（その機械の CPU・メモリ・ネットワーク）があれば、メトリクス画面用に覚える（2026-12-03。[07](07_media_servers.md) §18.2） |
-| `POST /api/livekit/webhook` | LiveKit の署名（`iss`＝中継サーバの API Key） | 配信状態（200 か 401 だけ。本文が 64 KB を超えたら 413。§1）。NanoKVM の部屋への入室（`participant_joined`）では、トークンのキーの世代を確かめ、今のキーのものでなければ部屋から外す（応答は待たせない。2026-12-01。[07](07_media_servers.md) §7） |
+| `POST /api/livekit/compose-jobs` | 合成キー（中継サーバごと。`Authorization: Bearer`） | サーバ合成の仕事（いま合成するトラック・画面の状態・トークン）。`since` が今の版と同じなら、変化があるまで応答を待つ（[16](16_server_compose.md) §6.2）。知らないキーは 403、停止中のサーバは 503。相手が応答の前に接続を閉じたら、待ちをすぐ解く。本文の `stats`（トラックごとの状態）は形を確かめて覚える（2026-12-06） |
+| `GET /api/livekit/compose-overlay?trackId=…` | 合成キー | 仕事のトラックの外部 PIP の画像（[16](16_server_compose.md) §6.2） |
+| `POST /api/livekit/webhook` | LiveKit の署名（`iss`＝中継サーバの API Key） | 配信状態（200 か 401 だけ。本文が 64 KB を超えたら 413。§1）。NanoKVM の部屋への入室（`participant_joined`）では、トークンのキーの世代を確かめ、今のキーのものでなければ部屋から外す（応答は待たせない。2026-12-01。[07](07_media_servers.md) §7）。合成プログラムの identity（`lt-compose-…`）での入室も、トークンの合成キーの世代を確かめ、今のキーのものでなければ外す（2026-12-06。[16](16_server_compose.md) §11） |
 | `GET /healthz` | — | 死活（DB に接続できるか）。**実装済み（W11）**: `ltcs_app` で `SELECT 1`（2 秒で打ち切り）→ `200 {status: "ok", db: "ok"}` ／ `503 {status: "error", db: "error"}`（理由はログだけ）。`Cache-Control: no-store`。ログイン・静的ファイルより前に置く |
 | `GET /metrics`（第 2 段階） | `Authorization: Bearer <METRICS_TOKEN>` | Prometheus のテキスト形式（§5） |
 
@@ -181,6 +186,7 @@
 | `GET`・`POST`・`PATCH`・`DELETE /api/sys/media-servers[/{id}]` | `sys.media_servers` | 中継サーバ（秘密は書くだけ・表示しない） | 1 |
 | `POST /api/sys/media-servers/{id}/test` | `sys.media_servers` | 疎通確認（RoomService の一覧取得） | 1 |
 | `POST /api/sys/media-servers/{id}/preview-key` | `sys.media_servers` | 縮小変換のサービスキーの発行（表示は 1 回。前のキーは無効。W7） | 1 |
+| `POST`・`DELETE /api/sys/media-servers/{id}/compose-key` | `sys.media_servers` | サーバ合成の合成キーの発行（表示は 1 回。前のキーは無効）・削除（合成サーバでなくなる）。[16](16_server_compose.md) §6.1 | 1 |
 | `GET /api/sys/metrics` | `sys.metrics` | サーバの状態（LT サーバと中継サーバの、いまの値と直近 1 時間の推移。メモリにだけ持つ。2026-12-03。[07](07_media_servers.md) §18.3） | 1 |
 | `PUT /api/sys/tenants/{id}/media-servers` | `sys.media_servers` | テナントが使えるサーバと既定 | 1 |
 | `PUT /api/sys/tenants/{id}/iot-numbers` | `sys.iot_numbers` | テナントが使える IoT 番号 | 1 |
@@ -253,6 +259,7 @@
 - `src/http/livekitRoutes.js`（画面向けは CSRF の対象・テナントの文脈で読む。機器・サービス向けは対象外）、`src/media/`（台帳・署名・配信中の判定・照合）、`src/auth/deviceKeys.js`。
 - 配信中（`live`・`startedAt`・`live:status`）は `src/media` の liveState（`deps.live`）。演目の配信中は「発表者の画面共有が出ている」こと。
 - `GET /api/sys/media-servers` の各行に `has_preview_key` と `state: {up, failures, live}`（照合の応答・配信中の部屋の数）を足した。
+  - 合成サーバの行には `has_compose_key` と `state.compose = {alive, jobs, active, multiple, tracks: [{trackId, label, fps, lastError}]}`（2026-12-06。`multiple`＝同じ合成キーで合成プログラムが複数動いているようだ。`tracks`＝仕事のトラックごとの、合成プログラムの報告。応答が無い間は `fps`・`lastError` とも null。[16](16_server_compose.md) §10）。
 
 ### 2.12 管理画面のために足した応答（W9。2026-11-30）
 
@@ -321,6 +328,9 @@
 | `track:overlay-device` | `{trackId, deviceId \| null}` | `event.operate` | （新規。トラックに使うオーバーレイ送出を選ぶ） |
 | `overlay:clear` | `{trackId}` | `event.operate` | 同名（トラックのオーバーレイ送出の画像を消す） |
 | `track:set-qr` | `{trackId, visible}` | `event.operate` | `qr:set` |
+| `track:camera-source`・`track:camera-pip-geometry`・`track:camera-crop`・`track:set-camera-cut`・`track:deck-row2` | `{trackId, …}` | `event.operate` | （新規。演者映像の入力・演者 PIP の位置と幅・切り抜き・カメラ割込み・Stream Deck の行 2 の役割。2026-12-06。[14](14_presenter_camera.md) §12） |
+| `program:set-camera-pip` | `{programId, visible}` | `event.operate` | （新規。演目ごとの演者 PIP の表示） |
+| `track:compose-status` | `{trackId}` | `event.operate` | （新規。サーバ合成の状態を、理由つきで取り直す。2026-12-06。[16](16_server_compose.md) §10） |
 | `control:join` | `{trackId}` | `event.operate` | 同名（ack で運用メモ） |
 | `control:top-comments`・`control:projection`・`control:flow` | `{programId, …}`・`{commentId}` | `event.operate` | 同名（`slug`・`controlKey` は不要） |
 | `programs:reorder` | `{trackId, orderIds}` | `event.operate` | `rooms:reorder` |
@@ -328,6 +338,7 @@
 | `moderation:join` | `{eventId}` | `event.moderate` | （新規） |
 
 - どのイベントも、接続ごとの制限（§4.1）で `RATE_LIMITED` を返すことがある（2026-12-01）。断られても休みなく送り続けた接続は、`session:ended`（`reason: "rate_limited"`）で切る（§4.1）。
+- **届いた順（2026-12-06）**: サーバは、同じ接続から届いたイベントを並行に処理する（順は決めない）。ただし `track:overlay-geometry` と演者映像の操作（`track:camera-source`・`track:camera-pip-geometry`・`track:camera-crop`・`track:set-camera-cut`・`track:deck-row2`）は、同じ接続・同じトラックのものを、届いた順に 1 つずつ処理する（前のものが失敗しても、次は処理する）。応答を待たずに続けて送る使い方（Stream Deck のダイヤル・PIP を引きずる）で、後の指示が先に書かれて前の指示が上書きし、最後の一手が失われるのを防ぐ（[10](10_migration_cutover.md) §10.29 で見つかった競合）。別の接続どうしの順は決めない（後から書いた方が残る）。順番を待っている指示も「同時に処理する数」（§4.1 の 8 つ）に数えるので、同じ瞬間に 9 通以上届くと後ろは `RATE_LIMITED` になる。Stream Deck の制御部（`deck-controller.js`）は、位置の指示が `RATE_LIMITED` で断られたら、いちばん新しい値だけを約 0.3 秒後に 1 回送り直す（最後の位置を失わない。2026-12-06 の点検）。
 
 ### 4.4 サーバ → クライアント
 
@@ -342,6 +353,8 @@
 | `track:qr` | `track:{id}` | `qr:update` |
 | `track:viewer-video` | `track:{id}` | （新規。一般参加者への映像の公開の実効の値 `{trackId, viewerVideo}` が変わった。[07](07_media_servers.md) §17） |
 | `overlay:update`・`overlay:visible` | `track:{id}`（`overlay:update` は、送出元のデバイスの削除（`deviceId: null`・`hasImage: false`）・無効化・キーの再発行（`hasImage: false`）でも届く。2026-12-01） | 同名 |
+| `camera:update`・`camera:live`・`camera:pip-visible` | `track:{id}` | （新規。演者映像の状態・配信の状態・演目ごとの演者 PIP の表示。2026-12-06。[14](14_presenter_camera.md) §12） |
+| `track:compose` | `track:{id}` | （新規。サーバ合成の入り切り `{trackId, active}`。トラックに追従する画面は、完成映像の部屋へ移る・端末合成へ戻る。2026-12-06。[16](16_server_compose.md) §6.3・§7.1） |
 | `live:status` | `event:{id}` | `stream:status` |
 | `device:dm-scale`・`device:assignment` | `device:{id}` | `device:dm-scale`・（新規。キオスクの割当変更を即時に） |
 | `session:ended` | 対象の接続 | （新規。切断の直前。`{reason}`。理由の一覧は §4.1） |
@@ -357,7 +370,8 @@
 | イベント | 応答・中身 |
 |---|---|
 | `event:join` | `{eventId}`。中身は `GET /api/t/{tenant}/e/{event}` で取る（入ってから取ると取りこぼさない） |
-| `track:join` | `{track: {id, slug, name, sortOrder, onAirProgramId, qrVisible, viewerVideo, eventId, qr: {visible, url}, overlay}, onAir: 演目 \| null}`（`viewerVideo` は一般参加者への映像の公開の実効の値） |
+| `track:join` | `{track: {id, slug, name, sortOrder, onAirProgramId, qrVisible, viewerVideo, eventId, qr: {visible, url}, overlay, camera, compose}, onAir: 演目 \| null}`（`viewerVideo` は一般参加者への映像の公開の実効の値。`camera` は演者映像の状態。使わないトラックは `enabled: false`。`compose` はサーバ合成の状態 `{server, active, reason}`（`server`＝合成トラックか・`active`＝いまサーバ合成か・`reason`＝サーバ合成でない理由。運営（`event.operate`）にだけ）。サーバはルームに入れてから状態を読むので、応答より先に届いた `track:compose` の方が新しい（画面はそちらを優先する）。2026-12-06。[16](16_server_compose.md) §7.1） |
+| `track:compose-status` | `{compose: {server, active, reason}}`（会場コントロールが、知らせ・オンエアの変更の後に理由を取り直す） |
 | `program:join` | `{program, projection, comments, myReactions: {commentId: [type]}, me: {author, canPost, canReact}}`（コメントは表示中の直近 200 件・`limit` で 500 件まで。`canPost` は投稿できるか（受付終了なら否）、`canReact` はリアクション・自分のコメントの編集削除ができるか（受付終了でも可。2026-12-01）。`author` はこの演目の大会での自分の鍵（大会ごと。同じ大会のほかの演目でも同じ値。§2.10）。応答の形は変わらない） |
 | `comment:create`・`comment:edit` | `{comment}` |
 | `reaction:toggle` | `{added, type, reactions}` |
@@ -365,8 +379,9 @@
 | `program:set-source` | `{programId, sourceKind, sourceDeviceId}`。オンエア中の演目なら `track:on-air` を送り直す（視聴側は実効ソースを取り直す。v1 と同じダブルバッファ） |
 | `control:join` | `{trackId, memos: {programId: memo}}` |
 | `programs:reorder` | `{trackId, order}`。知らせ `programs:order {trackId, order}` |
-| 演目（`program`・`program:update`・`track:on-air` の `program`） | `{id, eventId, trackId, title, description, speakerLabel, sortOrder, status, scheduledAt, durationMin, sourceKind, sourceDeviceId, overlayVisible, live, startedAt}`（運用メモ・中継サーバは含めない） |
+| 演目（`program`・`program:update`・`track:on-air` の `program`） | `{id, eventId, trackId, title, description, speakerLabel, sortOrder, status, scheduledAt, durationMin, sourceKind, sourceDeviceId, overlayVisible, cameraPipVisible, live, startedAt}`（運用メモ・中継サーバは含めない。`cameraPipVisible` は演者 PIP の表示。2026-12-06） |
 | コメント | `{id, programId, displayName, body, status, edited, createdAt, updatedAt, reactions, author}` |
+| 演者映像（`camera`・`camera:update`・演者映像の操作の応答の `camera`） | `{trackId, enabled, pipEnabled, cutEnabled, source: {kind, deviceId}, live, pip: {x, y, w}, crop: {x, y, w, h}, cut, deckRow2}`（2026-12-06。[14](14_presenter_camera.md) §12） |
 | PIP（`overlay`・`overlay:update`） | `{trackId, deviceId, hasImage, version, x, y, w, h, lockGeometry, imageUrl}`（送出元のデバイスが無効の間は、`track:join`・PIP の操作の応答・知らせのどれでも `hasImage: false`・`imageUrl: null`。2026-12-01） |
 | 非表示・再表示 | `program:{id}` へは非表示で `comment:remove`、再表示で `comment:update`（持っていない画面は時刻の順に入れ直す）。`mod:event:{id}` へはどちらも `comment:update`（`status` 付き） |
 

@@ -1,7 +1,7 @@
 # v2 全体構成・技術選定・URL 体系
 
 - status: approved
-- updated: 2026-12-01（第 7 版: セキュリティの点検（[../03_security/security_audit.md](../03_security/security_audit.md) §13.1.4）で足した設定値（§7: Socket の回数の制限・接続の照合・DB のプール・PIP の画像の合計の上限）と、状態の置き場所（§9）を反映。第 6 版（同日）: 実装と後の決定に合わせて整えた。外部 SSO の前倒し（§1〜§3・§7）・ブラウザ側のライブラリの置き場所（§3）・バックアップの頻度（§2）・管理画面と規約の URL（§5・§6）・実装が読む環境変数（§7）・実際のディレクトリ構成（§8）。第 5 版（2026-11-30）: §7 のバックアップの設定・§8 のファイルの置き場所を W9〜W11 の実装に合わせた）
+- updated: 2026-12-06（第 8 版: 演者映像の画面（§5）・移行 0007 と部品（§8）・カメラの使用の許可（§5）を足した（[14](14_presenter_camera.md)）。第 7 版（2026-12-01）: セキュリティの点検（[../03_security/security_audit.md](../03_security/security_audit.md) §13.1.4）で足した設定値（§7: Socket の回数の制限・接続の照合・DB のプール・PIP の画像の合計の上限）と、状態の置き場所（§9）を反映。第 6 版（同日）: 実装と後の決定に合わせて整えた。外部 SSO の前倒し（§1〜§3・§7）・ブラウザ側のライブラリの置き場所（§3）・バックアップの頻度（§2）・管理画面と規約の URL（§5・§6）・実装が読む環境変数（§7）・実際のディレクトリ構成（§8）。第 5 版（2026-11-30）: §7 のバックアップの設定・§8 のファイルの置き場所を W9〜W11 の実装に合わせた）
 - related: [README.md](README.md)・[03_accounts_auth.md](03_accounts_auth.md)・[05_database.md](05_database.md)・[07_media_servers.md](07_media_servers.md)
 
 ## 1. 全体構成
@@ -99,6 +99,7 @@
 | `/t/{tenant}/{event}/tr/{track}/display` | ステージ・コメント表示（参加 QR） | 同上 |
 | `/t/{tenant}/{event}/tr/{track}/control` | 会場コントロール（Stream Deck） | 大会管理者・運営スタッフ（担当トラック） |
 | `/t/{tenant}/{event}/tr/{track}/multiview`・`/preview`・`/overlay-edit` | 一括プレビュー・1 ソースのプレビュー・オーバーレイ位置の編集 | 同上 |
+| `/t/{tenant}/{event}/tr/{track}/camera`・`/camera-edit` | 演者映像のカメラ入力（小さい別のウィンドウ。**カメラを使えるのはこの画面だけ**: ほかの画面は `Permissions-Policy: camera=()`、この画面だけ `camera=(self)`）・演者 PIP の配置と切り抜きの編集（2026-12-06。[14](14_presenter_camera.md)） | 同上 |
 | `/t/{tenant}/{event}/p/{program}` | 演目を指定して開くコメント画面（演目ページ。開いた後は、トラックのオンエアに付いていく。[09](09_portal_pwa.md) §2.9。2026-12-01） | 大会を見られる人 |
 | `/t/{tenant}/{event}/p/{program}/live`・`/display` | 演目を指定したライブ・コメント表示（演目固定。オンエアには付いていかない） | 大会を見られる人・割り当てたキオスク |
 | `/t/{tenant}/{event}/p/{program}/present` | 発表ページ（画面共有・コメント。オンエアには付いていかない） | その演目の発表者・大会管理者 |
@@ -188,7 +189,7 @@ src/
        migrations/0001_init.sql・0002_step2.sql（表の追加だけ。第 1 段階で適用済み。表を使う機能は第 2 段階。
        identity_providers・external_identities だけは、外部 SSO の前倒しで第 1 段階から使う）・
        0003_track_viewer_video.sql・0004_sso_providers.sql・0005_program_presenter_edit.sql（2026-11-30。05 §4.4〜§4.6）・
-       0006_guest_link_account.sql（2026-12-04。05 §4.7）
+       0006_guest_link_account.sql（2026-12-04。05 §4.7）・0007_presenter_camera.sql（2026-12-06。05 §4.8）
   auth/  sessions.js・passkeys.js・invites.js・guests.js・tickets.js（登録の入口。2026-12-04）・recovery.js・csrf.js・rateLimit.js・deviceKeys.js（W7）・
          account.js・cookies.js・flows.js・middleware.js（認証の文脈）・validate.js（入力の検査）・
          sso.js（外部 SSO）・reauth.js（再認証。どちらも 2026-11-30 に第 1 段階へ前倒し）・（第 2 段階）recoveryCodes.js

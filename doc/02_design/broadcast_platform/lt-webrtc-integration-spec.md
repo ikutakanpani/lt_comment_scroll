@@ -164,7 +164,7 @@
 | tier | 解像度 | maxBitrate | fps | 用途 |
 |---|---|---|---|---|
 | **standard（既定）** | 1920×1080 | **6 Mbps** | **24** | スライド + 動画の両対応（確定の基準） |
-| high | 1920×1080 | 8 Mbps | 30 | 高フレームレートのデモ |
+| high | 1920×1080 | 8 Mbps | 24 | 高ビットレート（2026-12-07 に 30 → 24fps。利用者の指示。コマ数は標準と同じ） |
 
 - 既定 standard = **1080p / 6 Mbps / 24fps（ユーザー確定）**。`contentHint:'motion'` + 24fps を基準。
 - **音声 publish しない**（映像のみ）。`degradationPreference:'maintain-resolution'`（可読性優先）、視聴少人数のため `simulcast:false`。
@@ -395,7 +395,7 @@ NanoKVM: device-key → LT /api/livekit/device-token(room=lt-<id>) → publish(H
 4. **ラズパイ kiosk** = kiosk ブラウザ + 固定 URL `stage/live`（§4.6）。
 5. **トークン I/F** = `/api/livekit/{publish,view,device}-token`（§6.1–6.3）+ `/api/livekit/webhook`（§6.4）。すべて LT 内署名。
 6. **TTL** = publish 6h / view 1h（§9/§11）。
-7. **画質** = standard 1080p/6Mbps/24fps（既定）/ high 1080p/8Mbps/30fps（§4.4）。**音声なし**（映像のみ）。
+7. **画質** = standard 1080p/6Mbps/24fps（既定）/ high 1080p/8Mbps/24fps（§4.4。2026-12-07 に 30 → 24fps）。**音声なし**（映像のみ）。
 8. **視聴規模** = 3〜4 名想定（simulcast off・帯域余裕）。
 9. **secret 所在** = VM1 + LT（`/etc/ltcs.env`）の 2 箇所。
 10. **SDK** = `livekit-server-sdk@2.19.2`（サーバ署名）/ `livekit-client@2.23.0`（self-host）。

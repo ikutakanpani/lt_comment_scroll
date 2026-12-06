@@ -1,0 +1,25 @@
+# 中継サーバの前段（caddy-l4）。設定: /etc/caddy-l4/caddy.yaml（doc/v2/07_media_servers.md §20）
+# 配布の caddy（caddy.service）とは同時に動かさない（どちらも 80・443 を使う）。
+[Unit]
+Description=Caddy (layer4) - relay front: 443 = HTTPS + TURN/TLS
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=caddy
+Group=caddy
+ExecStart=/usr/local/bin/caddy-l4 run --config /etc/caddy-l4/caddy.yaml --adapter yaml
+ExecReload=/usr/local/bin/caddy-l4 reload --config /etc/caddy-l4/caddy.yaml --adapter yaml --force
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=1048576
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/caddy
+ReadOnlyPaths=/etc/caddy-l4
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

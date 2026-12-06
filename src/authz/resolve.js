@@ -158,6 +158,17 @@ async function tracksUsingOverlay(q, deviceId) {
   return r.rows;
 }
 
+/** NanoKVM（code）を演者映像の入力にしているトラックの ID（配信の状態をトラックへ知らせるため。14 §10.3） */
+async function tracksUsingCameraDevice(q, code) {
+  if (typeof code !== 'string' || !code) return [];
+  const r = await q(
+    `SELECT tr.id FROM tracks tr JOIN devices d ON d.id = tr.camera_device_id
+      WHERE d.code = $1 AND (tr.camera_pip_enabled OR tr.camera_cut_enabled)`,
+    [code],
+  );
+  return r.rows.map((x) => x.id);
+}
+
 /** 大会の ID だけから */
 async function resolveByEventId(q, eventId) {
   if (typeof eventId !== 'string' || !UUID_RE.test(eventId)) return null;
@@ -188,6 +199,6 @@ async function resolveLegacySlug(q, slug) {
 module.exports = {
   loadPrincipal, guestPrincipal, devicePrincipal,
   resolveTenant, resolveEvent, resolveTrack, resolveProgram, resolveByProgramId, resolveByTrackId, resolveByEventId,
-  resolveByCommentId, resolveComment, tracksUsingOverlay, resolveLegacySlug,
+  resolveByCommentId, resolveComment, tracksUsingOverlay, tracksUsingCameraDevice, resolveLegacySlug,
   TENANT_SLUG_RE, EVENT_SLUG_RE, TRACK_SLUG_RE,
 };

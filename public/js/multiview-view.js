@@ -1,11 +1,11 @@
 // 一括プレビュー（マルチビュー）のタイル描画。仕様: doc/v2/07_media_servers.md §9、v1 の doc/02_design/multiview_spec.md
 // LiveKit には依存しない（映像の取り付けは呼び出し側が videoSlots() の video 要素へ行う）。
 // タイルはキーで使い回す（描き直しのたびに video 要素を作り直したり動かしたりすると映像が途切れるため）。
-//   並び: 演目のタイル（演目順）→ NanoKVM のタイル（段を分けずに続ける）→ オーバーレイのタイル
+//   並び: 演目のタイル（演目順）→ NanoKVM のタイル（段を分けずに続ける）→ 演者映像のタイル（使うトラックだけ。14 §8.2）→ オーバーレイのタイル
 import { el } from './common.js';
 
 export function createMultiviewView(gridEl) {
-  const tiles = new Map(); // 'program:<programId>' | 'dev:<sourceId>' -> タイル
+  const tiles = new Map(); // 'program:<programId>' | 'dev:<sourceId>' | 'camera' -> タイル
   let overlay = null;      // { root, img, empty }
 
   function makeTile(attrs) {
@@ -63,9 +63,10 @@ export function createMultiviewView(gridEl) {
   }
 
   /**
-   * @param {{tiles:Array, devices:Array, onAirProgramId:string|null, memos:Object, overlay:Object|null}} model
+   * @param {{tiles:Array, devices:Array, onAirProgramId:string|null, memos:Object, overlay:Object|null, camera?:Object|null}} model
    *   tiles:   [{ programId, title, status, sourceId, sourceKind, sourceLabel, live, preview }]（トラックの演目順）
    *   devices: [{ id, sourceId, name, live, preview }]（大会に括り付いた NanoKVM）
+   *   camera:  { sourceId, sourceKind, label, live, preview, cut }（演者映像。使わないトラックは null）
    */
   function render(model) {
     const rooms = model.tiles || [];
@@ -82,6 +83,7 @@ export function createMultiviewView(gridEl) {
       if (!t) { t = makeTile({ 'data-program-id': info.programId }); tiles.set(key, t); }
       t.title.textContent = info.title;
       t.source.textContent = info.sourceKind === 'device' ? `NanoKVM: ${info.sourceLabel}` : '画面共有';
+      t.onair.textContent = '投影中';
       paint(t, { sourceId: info.sourceId, live: info.live, onAir: info.programId === model.onAirProgramId, preview: info.preview });
       setLine(t.memo, model.memos && model.memos[info.programId]);
       desired.push(t.root);
@@ -94,9 +96,23 @@ export function createMultiviewView(gridEl) {
       if (!t) { t = makeTile({ 'data-device-source': d.sourceId }); tiles.set(key, t); }
       t.title.textContent = d.name;
       t.source.textContent = 'NanoKVM';
+      t.onair.textContent = '投影中';
       paint(t, { sourceId: d.sourceId, live: d.live, onAir: !!activeSource && activeSource === d.sourceId, preview: d.preview });
       const users = rooms.filter((r) => r.sourceId === d.sourceId).map((r) => r.title);
       setLine(t.uses, users.length ? `${users.join('・')} が選択中` : '');
+      desired.push(t.root);
+    }
+
+    // 演者映像（演者を写すカメラ。未配信でも枠は出す。カメラ割込み中は赤枠と「割込み中」）
+    const cam = model.camera || null;
+    if (cam) {
+      keep.add('camera');
+      let t = tiles.get('camera');
+      if (!t) { t = makeTile({ 'data-camera': '' }); t.root.classList.add('mv-camera'); tiles.set('camera', t); }
+      t.title.textContent = '演者映像';
+      t.source.textContent = cam.sourceKind === 'device' ? `NanoKVM: ${cam.label}` : 'ブラウザのカメラ';
+      t.onair.textContent = '割込み中';
+      paint(t, { sourceId: cam.sourceId, live: cam.live, onAir: !!cam.cut, preview: cam.preview });
       desired.push(t.root);
     }
 

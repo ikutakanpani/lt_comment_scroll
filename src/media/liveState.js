@@ -6,10 +6,11 @@
 //   - 演目の配信中 = 演目の画面共有の部屋（lt-<演目ID>）が、どれかの中継サーバで映像を出している（発表者が配信中。v1 と同じ）。
 //     入力ソースが NanoKVM でも、演目の「配信中」は画面共有のこと（中継サーバの付け替えの判定 PROGRAM_LIVE もこれ）。
 //   - NanoKVM の配信中 = lt-dev-<code> の部屋（ホームの中継サーバ）。
+//   - 演者映像（ブラウザのカメラ）の配信中 = lt-cam-<トラックID> の部屋（14 §10.3。演目の「配信中」には数えない）。
 //   - 一括プレビューの部屋（lt-pv-）・LT の規則でない部屋は数えない。
 //   照合の最中に Webhook が届いた部屋は、その回の照合では書き換えない（古い一覧で新しい知らせを消さない。v1 と同じ）。
 
-const { parseRoom, programRoom, deviceRoom } = require('./rooms');
+const { parseRoom, programRoom, deviceRoom, cameraRoom } = require('./rooms');
 
 // TrackType: AUDIO=0・VIDEO=1（Webhook・照合の JSON では名前のこともある）
 const isVideo = (t) => !!t && (t.type === 1 || t.type === 'VIDEO');
@@ -67,7 +68,9 @@ function createLiveState({ now = Date.now, log = console } = {}) {
   function emit(room, status) {
     const parsed = parseRoom(room);
     if (!parsed || parsed.kind === 'preview') return;
-    const change = { room, kind: parsed.kind, ...(parsed.kind === 'program' ? { programId: parsed.programId } : { code: parsed.code }), ...status };
+    const ref = parsed.kind === 'program' ? { programId: parsed.programId }
+      : (parsed.kind === 'camera' || parsed.kind === 'compose' ? { trackId: parsed.trackId } : { code: parsed.code });
+    const change = { room, kind: parsed.kind, ...ref, ...status };
     for (const fn of listeners) {
       try {
         fn(change);
@@ -184,7 +187,10 @@ function createLiveState({ now = Date.now, log = console } = {}) {
   /** そのサーバで配信中の部屋の数（目安の警告・第 2 段階のメトリクス） */
   function liveCount(serverId) {
     let n = 0;
-    for (const room of (servers.get(serverId) || new Map()).keys()) if (isRoomLive(serverId, room)) n += 1;
+    for (const room of (servers.get(serverId) || new Map()).keys()) {
+      // 完成映像（サーバ合成の出力）は、配信中の数に数えない（16 §6.3）
+      if (isRoomLive(serverId, room) && parseRoom(room).kind !== 'compose') n += 1;
+    }
     return n;
   }
 
@@ -198,7 +204,8 @@ function createLiveState({ now = Date.now, log = console } = {}) {
     statusOf: (programId) => roomStatus(programRoom(programId)),
     isProgramLive: (programId) => roomStatus(programRoom(programId)).live,
     deviceStatus: (code) => roomStatus(deviceRoom(code)),
-    /** 変化の知らせ {room, kind: 'program'|'device', programId?|code?, live, startedAt}。@returns {() => void} */
+    cameraStatus: (trackId) => roomStatus(cameraRoom(trackId)),
+    /** 変化の知らせ {room, kind: 'program'|'device'|'camera'|'compose', programId?|code?|trackId?, live, startedAt}。@returns {() => void} */
     onChange(fn) {
       listeners.add(fn);
       return () => listeners.delete(fn);

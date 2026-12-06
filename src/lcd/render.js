@@ -17,6 +17,7 @@ const FONT = 'LtLcd';
 const C = {
   bg: '#0b0f14', panel: '#131a22', line: '#263241', dim: '#8b98a8', text: '#f4f7fa',
   live: '#d0021b', stop: '#39424e', wait: '#1d2733',
+  camera: '#8a1f5c', // カメラ割込み中（会場の画面は演者のカメラ。Stream Deck の「カメラ割込み」と同じ赤紫。14 §8.6）
 };
 
 /** ライブラリとフォントを読み込む。読み込めなければ例外（呼び出し側が「致命的」として扱う）。 */
@@ -204,6 +205,7 @@ function renderScreen(view, size, img) {
   // 文言は、発表者から見た言い方（自分の画面が会場に映っている＝投影中）
   if (view.state === 'live') drawBand(ctx, m, C.live, '投影中', 'dot', '#ffffff', view.clock);
   else if (view.state === 'stop') drawBand(ctx, m, C.stop, '投影停止', 'box', '#dfe5ec', view.clock);
+  else if (view.state === 'camera') drawBand(ctx, m, C.camera, 'カメラ中', 'dot', '#ffffff', view.clock);
   else drawBand(ctx, m, C.wait, '待機中', null, '#dfe5ec', view.clock);
 
   // 画像の領域。16:9 の画像を収めると左右に隙間が残る（地の色のまま。仕様書 0 章・3.1）

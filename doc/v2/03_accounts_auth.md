@@ -384,7 +384,7 @@ IdP --(GET)--> /auth/sso/{idp}/callback  -->  LT: Cookie と state を確かめ�
 | `ltcs user disable\|enable <ユーザ>` | アカウントの停止（全セッション失効）・再開 |
 | `ltcs user recovery-link <ユーザ>` | 回復リンクを発行して表示（24 時間。サーバ管理者自身を含め誰でも） |
 | `ltcs session revoke <ユーザ>` | その利用者の全セッションを失効 |
-| `ltcs media-server add\|list\|test\|allow\|preview-key ...` | 中継サーバの登録・疎通確認・テナントへの割当・縮小変換のサービスキーの発行（表示は 1 回。W7）（サーバ管理画面と同じ。登録と変換キーは動いている Web のプロセスへ NOTIFY で知らせる） |
+| `ltcs media-server add\|list\|test\|allow\|preview-key\|compose-key ...` | 中継サーバの登録・疎通確認・テナントへの割当・縮小変換のサービスキーの発行（表示は 1 回。W7）・サーバ合成の合成キーの発行（表示は 1 回。16 §6.1）（サーバ管理画面と同じ。登録と変換キーは動いている Web のプロセスへ NOTIFY で知らせる） |
 | `ltcs backup [--label <名前>]` | すぐにバックアップを取る（[05](05_database.md) §9） |
 | `ltcs purge` | 期限切れデータの削除（タイマーで毎日実行） |
 | `ltcs audit tail [--tenant <s>]` | 監査ログを見る |

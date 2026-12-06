@@ -23,6 +23,10 @@
 //   onLive({live, startedAt})          表示中の演目の配信状態
 //   onQr({visible, url}) / onOverlay(overlay) / onOverlayVisible(visible)
 //   onViewerVideo(viewerVideo)         一般参加者への映像の公開（実効の値）が変わった（07 §17。入室の値は onTrack の track.viewerVideo）
+//   onCamera(camera)                   演者映像の状態（camera:update。入室の値は onTrack の track.camera。14 §12）
+//   onCameraLive(live)                 演者映像の配信の状態だけが変わった
+//   onCameraPipVisible(visible)        表示中の演目の演者 PIP の表示（入室・切替のときは演目の cameraPipVisible）
+//   onCompose(active)                  サーバ合成の入り切り（完成映像を受けるか、端末で重ねるか。入室の値は onTrack の track.compose。16 §7.1）
 //   onOnAir(program|null)              演目指定の画面で、トラックのオンエアがほかの演目（null＝待機）に替わった。画面は switchTo で移れる
 //                                      （演目ページはオンエアに付いていく。09 §2.9。会場の機器の演目固定の画面は使わない）
 //   onGone(message)                    見られなくなった（削除・権限）
@@ -39,6 +43,8 @@ export function followStage(ctx, h = {}, { socket: given = null, joinProgram = t
     joiningTrack: false, // track:join の応答を待っている（この間のオンエアの知らせは latestOnAir に置く）
     latestOnAir: undefined,
     latestProgram: null, // program:join の応答を待っている間に届いた program:update
+    trackJoins: 0, // 応答を待っている track:join の数
+    latestCompose: undefined, // track:join の応答を待っている間に届いた track:compose（応答より新しい）
   };
 
   function gone(message) {
@@ -103,11 +109,27 @@ export function followStage(ctx, h = {}, { socket: given = null, joinProgram = t
   }
 
   async function joinTrack(gen = state.gen) {
-    const r = await ask(state.socket, 'track:join', { trackId: state.trackId });
+    // サーバはルームに入れてから状態を読むので、応答より先に、より新しい track:compose が届くことがある。
+    // 応答（onTrack）の後に当てる（2026-12-06 の点検: 古い応答で上書きして、次の入り切りまで端末合成のままになりえた）
+    state.trackJoins += 1;
+    state.latestCompose = undefined;
+    let r;
+    try {
+      r = await ask(state.socket, 'track:join', { trackId: state.trackId });
+    } finally {
+      state.trackJoins -= 1;
+    }
+    const compose = state.latestCompose;
+    if (!state.trackJoins) state.latestCompose = undefined;
     if (gen !== state.gen) return null; // 古い接続の応答
-    if (isTimeout(r) || isTransient(r)) { retryLater(gen); return null; }
+    if (isTimeout(r) || isTransient(r)) {
+      if (compose !== undefined) call('onCompose', compose); // 応答は無かったが、知らせは届いている
+      retryLater(gen);
+      return null;
+    }
     if (r.error) { gone('このトラックは見られません'); return null; }
     call('onTrack', r.track);
+    if (compose !== undefined) call('onCompose', compose);
     return r;
   }
 
@@ -180,6 +202,15 @@ export function followStage(ctx, h = {}, { socket: given = null, joinProgram = t
     s.on('track:viewer-video', (x) => { if (x && x.trackId === state.trackId) call('onViewerVideo', !!x.viewerVideo); });
     s.on('overlay:update', (x) => { if (x && x.trackId === state.trackId) call('onOverlay', x); });
     s.on('overlay:visible', (x) => { if (x && x.programId === state.programId) call('onOverlayVisible', !!x.visible); });
+    s.on('camera:update', (x) => { if (x && x.trackId === state.trackId) call('onCamera', x); });
+    s.on('camera:live', (x) => { if (x && x.trackId === state.trackId) call('onCameraLive', !!x.live); });
+    s.on('camera:pip-visible', (x) => { if (x && x.programId === state.programId) call('onCameraPipVisible', !!x.visible); });
+    // サーバ合成の入り切り（16 §7.1。入室の値は onTrack の track.compose）
+    s.on('track:compose', (x) => {
+      if (!x || x.trackId !== state.trackId) return;
+      if (state.trackJoins) state.latestCompose = !!x.active; // 入っている途中: 応答の後に当てる（joinTrack）
+      else call('onCompose', !!x.active);
+    });
     s.on('room:left', () => gone('この大会は見られなくなりました'));
     s.on('event:removed', () => gone('この大会は削除されました'));
   }

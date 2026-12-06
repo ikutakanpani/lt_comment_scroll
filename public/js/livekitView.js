@@ -27,6 +27,9 @@ export function createStageVideo(stageEl, opts = {}) {
   // 表示中の部屋が切れた（中継サーバの再起動・回線断で LiveKit の再接続を使い切った・サーバから切られた）。
   // 呼び元は少し待って視聴のトークンを取り直す（同じ部屋でも、切れた後は新しくつなぐ）
   const onDisconnected = opts.onDisconnected || (() => {});
+  // 表に出している部屋が替わった（入れ替え・外した。roomId か null）。呼び元は、表の絵に合わせるもの（サーバ合成の間は
+  // 端末で PIP を重ねない、など）をここで直す（show の応答は、切替が続くと呼び元に届かないことがある）
+  const onShown = opts.onShown || (() => {});
   const els = [makeVideo(), makeVideo()];
   els.forEach((v) => stageEl.appendChild(v));
 
@@ -67,17 +70,27 @@ export function createStageVideo(stageEl, opts = {}) {
     els.forEach((v) => v.classList.add('hidden'));
     front = -1;
     onLive(false);
+    onShown(null);
     if (c) await safeDisconnect(c.room);
   }
 
   /**
    * roomId のルームへ（必要なら裏バッファ経由で）切り替える。
+   * hold: 映像が届くまで入れ替えない（カメラ割込み。14 §7: カメラが未配信なら、届くまで今の映像のまま。黒い画面にしない）。
+   *       待っている間に別の切替が来れば、そちらが優先される。
+   * keep: つなげなかったときも、今の映像を外さない（サーバ合成の完成映像へ移るとき。16 §7.1: 端末合成の絵を出したまま取り直す）。
    * @returns {Promise<boolean>} つながった（または、もうつながっている）か。つなげなければ false（呼び元が取り直す）
    */
-  async function show(roomId, url, token) {
+  async function show(roomId, url, token, { hold = false, keep = false } = {}) {
     // 同じ部屋に表示中・接続中なら何もしない。ただし、いまの映像の有無は知らせ直す（配信の開始の知らせが映像より先に
     // 届いて呼び元が「映像なし」と思っているときに正す）。seq は進めない（進めると、いまの部屋の映像を捨ててしまう）
-    if (current && current.roomId === roomId) { onLive(current.hasVideo); return true; }
+    // ただし、ほかの部屋への切替が裏で進んでいれば止める（止めないと、後から映像が届いたときにそちらへ入れ替わってしまう。
+    // A → B → A と続けて切り替えたとき・カメラ割込みを映像が届く前に解除したとき）。前の表示（current）はそのまま残る
+    if (current && current.roomId === roomId) {
+      if (pending) { seq += 1; const p = pending; pending = null; safeDisconnect(p.room); }
+      onLive(current.hasVideo);
+      return true;
+    }
     if (pending && pending.roomId === roomId) return true;
     const mySeq = ++seq;
     if (pending) { const p = pending; pending = null; await safeDisconnect(p.room); }
@@ -113,6 +126,7 @@ export function createStageVideo(stageEl, opts = {}) {
       els.forEach((v) => v.classList.add('hidden'));
       front = -1;
       onLive(false);
+      onShown(null);
       onDisconnected(roomId);
     });
 
@@ -121,7 +135,7 @@ export function createStageVideo(stageEl, opts = {}) {
     } catch (e) {
       if (pending === entry) pending = null;
       await safeDisconnect(room);
-      if (seq === mySeq) await dropCurrent(); // 別の部屋へ切り替えられなかった: 前の映像は外す（呼び元が取り直す）
+      if (seq === mySeq && !keep) await dropCurrent(); // 別の部屋へ切り替えられなかった: 前の映像は外す（呼び元が取り直す）
       return false;
     }
     if (seq !== mySeq || pending !== entry) { await safeDisconnect(room); return false; } // 間に別切替
@@ -131,8 +145,12 @@ export function createStageVideo(stageEl, opts = {}) {
         if (pub.track) onTrack(pub.track);
       }
     }
-    // 映像到着を待つ（来なければ grace 後に待機表示でスワップ）
-    await waitFor(() => entry.hasVideo, SWAP_GRACE_MS);
+    // 映像到着を待つ（来なければ grace 後に待機表示でスワップ）。hold なら、届くまで（別の切替・切断まで）待つ
+    if (hold) {
+      while (!entry.hasVideo && seq === mySeq && pending === entry) await sleep(100);
+    } else {
+      await waitFor(() => entry.hasVideo, SWAP_GRACE_MS);
+    }
     if (seq !== mySeq || pending !== entry) { await safeDisconnect(room); return false; }
 
     const prev = current;
@@ -140,6 +158,7 @@ export function createStageVideo(stageEl, opts = {}) {
     current = entry;
     pending = null;
     onLive(entry.hasVideo);
+    onShown(roomId);
     if (prev) await safeDisconnect(prev.room);
     return true;
   }
@@ -154,7 +173,13 @@ export function createStageVideo(stageEl, opts = {}) {
     els.forEach((v) => v.classList.add('hidden'));
     front = -1;
     onLive(false);
+    onShown(null);
   }
 
-  return { show, clear };
+  return {
+    show,
+    clear,
+    /** いま表に出している部屋（show に渡した roomId。無ければ null） */
+    currentId: () => (current ? current.roomId : null),
+  };
 }

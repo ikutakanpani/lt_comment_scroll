@@ -218,10 +218,28 @@ async function updateTrack(q, { eventId, trackId, input }) {
     viewerVideo = input.viewerVideo;
     if (viewerVideo !== null && typeof viewerVideo !== 'boolean') details.viewerVideo = 'true・false・null（大会に従う）のどれか';
   }
+  // 演者映像（14 §4）: 演者 PIP・カメラ割込みを使うか。割込みを「使わない」にしたら、割込み中も解除する。
+  // どちらも「使わない」にしたら、入力に選んでいた NanoKVM を放す（ブラウザのカメラへ戻す。演目の入力ソースに選べるように）
+  let cameraPip = cur.camera_pip_enabled;
+  if (has(input, 'cameraPip')) {
+    cameraPip = input.cameraPip;
+    if (typeof cameraPip !== 'boolean') details.cameraPip = 'true か false';
+  }
+  let cameraCut = cur.camera_cut_enabled;
+  if (has(input, 'cameraCut')) {
+    cameraCut = input.cameraCut;
+    if (typeof cameraCut !== 'boolean') details.cameraCut = 'true か false';
+  }
   check(details);
+  const releaseCamera = !cameraPip && !cameraCut;
   try {
-    return (await q('UPDATE tracks SET name = $2, slug = $3, default_media_server_id = $4, viewer_video = $5 WHERE id = $1 RETURNING *',
-      [trackId, name, slug, server, viewerVideo])).rows[0];
+    return (await q(
+      `UPDATE tracks SET name = $2, slug = $3, default_media_server_id = $4, viewer_video = $5,
+              camera_pip_enabled = $6, camera_cut_enabled = $7, camera_cut = (camera_cut AND $7),
+              camera_source_kind = CASE WHEN $8 THEN 'browser' ELSE camera_source_kind END,
+              camera_device_id = CASE WHEN $8 THEN NULL ELSE camera_device_id END
+        WHERE id = $1 RETURNING *`,
+      [trackId, name, slug, server, viewerVideo, cameraPip, cameraCut, releaseCamera])).rows[0];
   } catch (e) {
     return mapPgError(e, { unique: 'その slug のトラックはすでにあります', foreign: 'このテナントで使えない中継サーバです' });
   }
@@ -398,6 +416,7 @@ function programView(p, live = NO_LIVE) {
     sourceKind: p.source_kind, //          screen＝画面共有 / device＝括り付けた NanoKVM（v1 と同じく秘密ではない）
     sourceDeviceId: p.source_device_id,
     overlayVisible: p.overlay_visible,
+    cameraPipVisible: !!p.camera_pip_visible, // 演者 PIP の表示（14 §6。トラックで「使う」のときだけ画面に出る）
     live: !!st.live,
     startedAt: st.live ? st.startedAt || null : null,
   };
@@ -495,7 +514,10 @@ async function eventDetail(q, eventId, { manage = false, live = NO_LIVE } = {}) 
     tracks: tracks.map((t) => ({
       ...trackView(t, video.get(t.id) ?? true),
       // 管理: トラックの上書き（null＝大会の設定に従う）
-      ...(manage ? { defaultMediaServerId: t.default_media_server_id, viewerVideoSetting: t.viewer_video } : {}),
+      ...(manage ? {
+        defaultMediaServerId: t.default_media_server_id, viewerVideoSetting: t.viewer_video,
+        cameraPip: !!t.camera_pip_enabled, cameraCut: !!t.camera_cut_enabled, cameraDeviceId: t.camera_device_id, // 演者映像（14 §4）
+      } : {}),
     })),
     programs: programs.map((p) => ({
       ...programView(p, live),

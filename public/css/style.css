@@ -787,6 +787,17 @@ button.linkish { background: none; border: 0; padding: 0; font: inherit; color: 
   position: absolute;    /* frame 内の百分率で配置（left/top/width/height は JS 設定）*/
   object-fit: contain;   /* 枠内で画像の縦横比を保つ */
 }
+/* 演者 PIP（演者のカメラの映像を、映像の上・外部 PIP の下に重ねる。14 §6）。外部 PIP と同じ 16:9 の枠に、JS が百分率で置く。
+   切り抜きは、枠（.campip-box）で隠して中の video を広げてずらす */
+.campip-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 1;            /* 外部 PIP と同じ層。先に置くので、外部 PIP の下になる */
+  pointer-events: none;
+}
+.campip-frame { position: absolute; }
+.campip-box { position: absolute; overflow: hidden; background: #000; }
+.campip-video { position: absolute; object-fit: fill; }
 /* コントロール画面: オーバーレイ位置のミニプレビュー（16:9 枠に矩形を図示）と入力欄 */
 /* 実画面プレビュー（16:9 枠にオーバーレイ画像を実表示し、ドラッグで配置調整）*/
 .overlay-preview {
@@ -898,6 +909,10 @@ button.linkish { background: none; border: 0; padding: 0; font: inherit; color: 
   border-top: 1px solid var(--border);
 }
 .overlay-edit-bar .grow { flex: 1; }
+/* 演者 PIP の配置・切り抜きの編集（14 §8.4）: 枠はステージに対して px で置く（JS）。枠の中は透かして、下の実際の映像を見せる */
+.campip-editbox { pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; }
+.ce-modes { display: flex; gap: 4px; }
+.overlay-edit-bar #ce-status { align-self: center; }
 .overlay-edit-bar #oe-status { align-self: center; }
 .dm-item {
   position: absolute;
@@ -1124,6 +1139,24 @@ button.linkish { background: none; border: 0; padding: 0; font: inherit; color: 
 /* 開始/停止ボタンとモード切替トグルは横並びでまとめる（端に広がらないよう幅は内容ぶん）*/
 .present-bar .switch { flex: 0 0 auto; }
 .present-bar .muted { flex-basis: 100%; }   /* ステータス文は次の行にまわす */
+
+/* 演者映像のカメラ入力（小さい別のウィンドウ。14 §5.1）: 上に題名と状態、確認の映像、下にカメラ・画質・開始 */
+.cam-head { padding: 8px 12px; gap: 8px; }
+.cam-head .dt { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cam-root .live-wait { font-size: 14px; padding: 0 16px; }
+.cam-bar {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 10px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+.cam-field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--text-dim); min-width: 0; }
+.cam-field > select { font-size: 14px; padding: 7px 8px; min-width: 0; }
+.cam-actions { grid-column: 1 / -1; display: flex; gap: 8px; }
+.cam-actions .btn { flex: 1; }
+.cam-bar .muted { grid-column: 1 / -1; font-size: 12px; min-height: 1.4em; }
 
 /* ===== トグルスイッチ（互換モード切替など）===== */
 .switch {

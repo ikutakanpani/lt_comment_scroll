@@ -205,7 +205,19 @@ function sysRoutes(deps) {
     // 照合の応答（up: null はまだ照合していない）と、いま配信中の部屋の数（src/media）
     const runtime = deps.media;
     res.json({
-      mediaServers: rows.map((r) => (runtime ? { ...r, state: { ...runtime.sync.health(r.id), live: runtime.liveState.liveCount(r.id) } } : r)),
+      mediaServers: rows.map((r) => (runtime ? {
+        ...r,
+        state: {
+          ...runtime.sync.health(r.id), live: runtime.liveState.liveCount(r.id),
+          // サーバ合成（16 §7.2）: 合成プログラムが応答しているか・合成中のトラックの数・同じキーで複数動いているようか（multiple）・
+          // 仕事のトラックごとの報告（tracks: fps と最後のエラー。合成プログラムの自己申告。応答が無い間は null）
+          ...(runtime.compose && r.has_compose_key ? {
+            compose: (({ alive, jobs, active, multiple, tracks }) => ({
+              alive, jobs, active, multiple, tracks: tracks.map((t) => ({ trackId: t.trackId, label: t.label, fps: t.fps, lastError: t.lastError })),
+            }))(runtime.compose.serverStatus(r.id)),
+          } : {}),
+        },
+      } : r)),
     });
   }));
 
@@ -253,6 +265,29 @@ function sysRoutes(deps) {
     });
     bus.emit('media_servers.changed', {});
     res.json({ previewKey: out.key });
+  }));
+
+  // 合成プログラム（サーバ合成）のキー（表示は 1 回。前のキーは無効になる。消すと合成サーバでなくなる。16 §6.1）
+  router.post('/media-servers/:id/compose-key', perm('sys.media_servers'), asyncHandler(async (req, res) => {
+    const id = idParam(req.params.id);
+    const out = await tx(req, async (q, c) => {
+      const r = await media.issueComposeKey(q, id);
+      if (!r) throw errors.notFound();
+      await c.audit('media_server.compose_key', { targetType: 'media_server', targetId: id, details: { name: r.row.name } });
+      return r;
+    });
+    bus.emit('media_servers.changed', {});
+    res.json({ composeKey: out.key });
+  }));
+  router.delete('/media-servers/:id/compose-key', perm('sys.media_servers'), asyncHandler(async (req, res) => {
+    const id = idParam(req.params.id);
+    await tx(req, async (q, c) => {
+      const row = await media.removeComposeKey(q, id);
+      if (!row) throw errors.notFound();
+      await c.audit('media_server.compose_key_removed', { targetType: 'media_server', targetId: id, details: { name: row.name } });
+    });
+    bus.emit('media_servers.changed', {});
+    res.json({ ok: true });
   }));
 
   router.post('/media-servers/:id/test', perm('sys.media_servers'), asyncHandler(async (req, res) => {

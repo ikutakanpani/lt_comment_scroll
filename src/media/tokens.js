@@ -63,10 +63,25 @@ function keyGenerationOf(metadata) {
   }
 }
 
+/**
+ * 合成キーの世代（合成キーの SHA-256（16 進）から作る短い値。キーを発行し直すと変わる。キーそのものは分からない）。
+ * 合成プログラムへ渡すトークンの metadata に入れ、キーを替えた後の入り直しを入室の知らせで見分ける（media/index.js。16 §11）。
+ * @returns {string|null} キーが無ければ null
+ */
+function composeKeyGeneration(keyHashHex) {
+  if (typeof keyHashHex !== 'string' || !keyHashHex) return null;
+  return crypto.createHash('sha256').update('ltcs/compose-key-generation/v1\0').update(keyHashHex).digest().subarray(0, 9).toString('base64url');
+}
+
 /** NanoKVM（自分の部屋へ常時配信）。keyGeneration はキーの世代（参加者の metadata に入る） */
 const deviceToken = (server, code, name, keyGeneration) => mint(server, {
   room: rooms.deviceRoom(code), identity: rooms.deviceIdentity(code), ttlSec: TTL.publish, canPublish: true, name,
   metadata: deviceMetadata(keyGeneration),
+});
+
+/** 演者映像（ブラウザのカメラ）。部屋 lt-cam-<トラックID>・identity も同じ（同じトラックの 2 本目は前の接続を追い出す。14 §5.1） */
+const cameraToken = (server, trackId, name) => mint(server, {
+  room: rooms.cameraRoom(trackId), identity: rooms.cameraIdentity(trackId), ttlSec: TTL.publish, canPublish: true, name,
 });
 
 /** 視聴（受信だけ。identity は毎回別） */
@@ -86,6 +101,6 @@ const transcoderSourceToken = (server, room) => mint(server, {
 });
 
 module.exports = {
-  mint, publishToken, deviceToken, viewToken, previewToken, transcoderPublishToken, transcoderSourceToken, TTL,
-  deviceMetadata, keyGenerationOf,
+  mint, publishToken, deviceToken, cameraToken, viewToken, previewToken, transcoderPublishToken, transcoderSourceToken, TTL,
+  deviceMetadata, keyGenerationOf, composeKeyGeneration,
 };

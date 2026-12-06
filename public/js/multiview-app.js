@@ -24,6 +24,7 @@ export function startMultiview(deps) {
   const view = createMultiviewView(gridEl);
   const state = {
     tiles: [], devices: [], onAirProgramId: null, memos: {}, overlay: null,
+    camera: null, // 演者映像のタイル（使わないトラックは null。14 §8.2）
     servers: [], // [{ url, room, token }]（変換キーのある、ソースが載っている中継サーバ）
     conns: new Map(), // `${url}|${room}` -> { conn, connecting }
     tracks: new Map(), // sourceId -> { track, key }
@@ -54,7 +55,10 @@ export function startMultiview(deps) {
   }
 
   function render() {
-    view.render({ tiles: state.tiles, devices: state.devices, onAirProgramId: state.onAirProgramId, memos: state.memos, overlay: state.overlay });
+    view.render({
+      tiles: state.tiles, devices: state.devices, onAirProgramId: state.onAirProgramId, memos: state.memos, overlay: state.overlay,
+      camera: state.camera,
+    });
     attachAll();
   }
 
@@ -62,7 +66,7 @@ export function startMultiview(deps) {
     if (state.fatal) return;
     const connected = [...state.conns.values()].filter((c) => c.conn).length;
     if (state.servers.length && !connected) { setStatus('中継サーバへ接続中…'); return; }
-    const live = new Set([...state.tiles, ...state.devices].filter((t) => t.live).map((t) => t.sourceId));
+    const live = new Set([...state.tiles, ...state.devices, ...(state.camera ? [state.camera] : [])].filter((t) => t.live).map((t) => t.sourceId));
     const shown = [...live].filter((id) => state.tracks.has(id)).length;
     setStatus(live.size ? `配信中のソース ${live.size} 件（映像 ${shown} 件）` : '配信中のソースはありません', 'ok');
   }
@@ -127,6 +131,7 @@ export function startMultiview(deps) {
     state.fatal = false;
     state.tiles = res.tiles || [];
     state.devices = res.devices || [];
+    state.camera = res.camera || null;
     state.onAirProgramId = res.onAirProgramId || null;
     state.servers = res.servers || [];
     render();
@@ -156,6 +161,9 @@ export function startMultiview(deps) {
   socket.on('live:status', () => refresh());
   socket.on('program:memo', ({ programId, memo }) => { state.memos[programId] = memo; render(); });
   socket.on('overlay:update', (ov) => { if (ov && ov.trackId === trackId) { state.overlay = ov; render(); } });
+  // 演者映像（設定・入力・割込み・配信の状態）: タイルと、つなぐ中継サーバが変わりうるので取り直す
+  socket.on('camera:update', (c) => { if (c && c.trackId === trackId) refresh(); });
+  socket.on('camera:live', (c) => { if (c && c.trackId === trackId) refresh(); });
   if (socket.connected) join();
 
   // ---- 定期取得（表示中だけ。隠れている間は呼ばない → 30 秒で変換が止まる）----

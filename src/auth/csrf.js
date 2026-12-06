@@ -18,6 +18,7 @@ const MACHINE_PATHS = Object.freeze([
   '/api/overlay/push',
   '/api/livekit/device-token',
   '/api/livekit/preview-jobs',
+  '/api/livekit/compose-jobs',
   '/api/livekit/webhook',
 ]);
 

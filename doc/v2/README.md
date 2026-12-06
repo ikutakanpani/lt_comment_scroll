@@ -34,7 +34,7 @@
 | 02 | [02_architecture.md](02_architecture.md) | 全体構成・技術選定・配置・URL 体系・画面一覧・設定の置き場所 |
 | 03 | [03_accounts_auth.md](03_accounts_auth.md) | アカウント・パスキー・外部 SSO・招待・ゲスト・セッション・回復・CLI |
 | 04 | [04_roles_permissions.md](04_roles_permissions.md) | ロールの定義・権限マトリクス・判定方式 |
-| 05 | [05_database.md](05_database.md) | DB 選定・DDL 全文（第 1・第 2 段階の表と、利用開始の後に足した列。マイグレーションは 0001〜0006）・テナント分離（RLS）・バックアップ |
+| 05 | [05_database.md](05_database.md) | DB 選定・DDL 全文（第 1・第 2 段階の表と、利用開始の後に足した列。マイグレーションは 0001〜0007）・テナント分離（RLS）・バックアップ |
 | 06 | [06_api_realtime.md](06_api_realtime.md) | REST API・Socket.IO の契約・v1 との対応 |
 | 07 | [07_media_servers.md](07_media_servers.md) | WebRTC 中継サーバ（LiveKit）の複数化と演目単位の割当・振り分け |
 | 08 | [08_devices.md](08_devices.md) | デバイス管理（入力・出力の括り付け規則・キー・キオスク・液晶） |
@@ -43,6 +43,9 @@
 | 11 | [11_general_elements.md](11_general_elements.md) | 一般的に必要な要素と、その段階の割り振り |
 | 12 | [12_implementation_plan.md](12_implementation_plan.md) | 段階計画（第 1・第 2・第 3 段階）・テスト計画・リスク |
 | 13 | [13_setup.md](13_setup.md) | 構築手順（新しいサーバに入れる: OS のユーザ・DB・設定・起動・最初の管理者・中継サーバ・更新・うまくいかないとき） |
+| 14 | [14_presenter_camera.md](14_presenter_camera.md) | 演者映像（演者を写すカメラの映像を、会場の映像に重ねる＝演者 PIP・一時的に入れ替える＝カメラ割込み。入力はブラウザのカメラか NanoKVM。2026-12-06） |
+| 15 | [15_server_compose_test.md](15_server_compose_test.md) | サーバ側の映像合成の検証（会場ディスプレイの映像をサーバで重ねて、端末へは完成映像を 1 本送る方式。枝 `compose-test`・`stage-compositor/`。本番には入れていない。2026-12-06） |
+| 16 | [16_server_compose.md](16_server_compose.md) | サーバ合成（GPU を載せた中継サーバで会場の映像を重ね、完成映像を送る。合成キーのある中継サーバを選んだトラックは自動でサーバ合成。条件が欠けたら端末合成に戻る。2026-12-06） |
 
 ## 3. 決定事項（すべて確定）
 

@@ -55,6 +55,14 @@ function createNotify(bus) {
     viewerVideo(byTrack) {
       for (const [trackId, viewerVideo] of byTrack) send(bus, rooms.track(trackId), 'track:viewer-video', { trackId, viewerVideo });
     },
+    /** 演者映像の状態（domain/camera.js の cameraView）が変わった。トラックを見ている画面へ（14 §12） */
+    camera(view) {
+      send(bus, rooms.track(view.trackId), 'camera:update', view);
+    },
+    /** 演者映像の配信の状態だけが変わった（映像が届き始めた・止まった） */
+    cameraLive(trackId, live) {
+      send(bus, rooms.track(trackId), 'camera:live', { trackId, live: !!live });
+    },
   };
 }
 

@@ -62,7 +62,7 @@ function viewOf(model, now) {
   // 秒まで出すのは、ステージに演目が出ている間（投影中・投影停止）。この間は毎秒 1 枚送る。
   // 待機中は「時:分」にして、変化が無ければ 1 分に 1 枚しか送らない
   const sec = Math.floor(now / 1000);
-  const withSeconds = model.state === 'live' || model.state === 'stop';
+  const withSeconds = model.state === 'live' || model.state === 'stop' || model.state === 'camera';
   let image = 'none';
   let version = 0;
   if (model.overlay) {
