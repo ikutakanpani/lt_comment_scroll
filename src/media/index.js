@@ -14,7 +14,7 @@
 
 const { WebhookReceiver } = require('livekit-server-sdk');
 const { createRegistry } = require('./registry');
-const { createLiveState } = require('./liveState');
+const { createLiveState, isVideo } = require('./liveState');
 const { createSync, listLive, countRooms, removeParticipant, removeParticipantUnless } = require('./sync');
 const { createDemand } = require('./demand');
 const { createCompose } = require('./compose');
@@ -111,15 +111,33 @@ function createMedia({ pools, cipher, bus, log = console, opts = {} }) {
       return;
     }
     if (c.kind === 'compose') return; // 完成映像（サーバ合成）。compose.js が直接見る（16 §6.3）
-    // 大会を引いてから知らせる。知らせる時点の状態を読む（引く間に変わっても、最後に届くのは今の状態）
-    eventOf(c.programId).then((eventId) => {
-      if (!eventId) return;
-      const s = liveState.statusOf(c.programId);
-      tell({ programId: c.programId, eventId, live: s.live, startedAt: s.startedAt });
-    }).catch((e) => log.error(`[live] 演目の大会を引けません: ${e.message}`));
+    if (c.live) stoppedPrograms.delete(c.programId); // また配信が始まった: 「発表者が止めた」の印を消す
+    tellProgram(c.programId);
   });
+
+  // ---- 「発表者が止めた」の印（2026-12-07。09 §7.17）----
+  //   発表者が「配信停止」を押したことを、発表ページが切る前に知らせてくる（POST /api/livekit/publish-stopped）。
+  //   画面と合成プログラムは、映像が途切れても最後の絵を残す（異常の扱い）が、この印のある演目は残さない（待機の表示）。
+  //   メモリの中だけ（配信の状態と同じ。LT を起動し直すと消える＝異常の扱いになる）。次に配信が始まったら消す。
+  const stoppedPrograms = new Set();
+  /** 演目の配信の状態（と、この印）を知らせる。大会を引いてから。知らせる時点の状態を読む（引く間に変わっても、最後に届くのは今の状態） */
+  function tellProgram(programId) {
+    return eventOf(programId).then((eventId) => {
+      if (!eventId) return;
+      const s = liveState.statusOf(programId);
+      tell({ programId, eventId, live: s.live, startedAt: s.startedAt, stopped: stoppedPrograms.has(programId) });
+    }).catch((e) => log.error(`[live] 演目の大会を引けません: ${e.message}`));
+  }
+  /** 「発表者が止めた」の印を付けて知らせる（配信の状態の変化と同じ知らせ）。@returns {Promise<void>} 知らせ終えたら */
+  function markStopped(programId) {
+    if (stoppedPrograms.has(programId)) return Promise.resolve();
+    if (stoppedPrograms.size >= 10000) stoppedPrograms.clear(); // 止めたまま二度と配信しない演目が溜まり続けないように
+    stoppedPrograms.add(programId);
+    return tellProgram(programId);
+  }
   const live = Object.freeze({
-    statusOf: (programId) => liveState.statusOf(programId),
+    /** {live, startedAt, stopped}。stopped は「発表者が止めた」の印 */
+    statusOf: (programId) => ({ ...liveState.statusOf(programId), stopped: stoppedPrograms.has(programId) }),
     isProgramLive: (programId) => liveState.isProgramLive(programId),
     deviceStatus: (code) => liveState.deviceStatus(code),
     cameraStatus: (trackId) => liveState.cameraStatus(trackId),
@@ -163,6 +181,12 @@ function createMedia({ pools, cipher, bus, log = console, opts = {} }) {
       return false;
     }
     liveState.handleWebhook(server.id, ev);
+    // 演目の部屋で映像の送出が始まった: 「発表者が止めた」の印を消す（09 §7.17）。配信中の判定が変わらないとき（止めた知らせを
+    // 取りこぼしたまま、次の配信が始まった）も、ここで消える
+    if (ev.event === 'track_published' && isVideo(ev.track)) {
+      const parsed = rooms.parseRoom(ev.room && ev.room.name);
+      if (parsed && parsed.kind === 'program' && stoppedPrograms.delete(parsed.programId)) tellProgram(parsed.programId);
+    }
     // 中継サーバへの応答は待たせない（外すのは別の依頼。失敗は記録だけ）
     const check = checkDeviceJoin(server, ev)
       .catch((e) => log.error(`[device] NanoKVM の部屋の入室を確かめられません: ${e.message}`))
@@ -348,6 +372,7 @@ function createMedia({ pools, cipher, bus, log = console, opts = {} }) {
     sync,
     demand,
     live,
+    markStopped,
     compose,
     publishAudio,
     usableServer,

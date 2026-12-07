@@ -45,6 +45,9 @@ export function loadConfig(env = process.env) {
     cameraStandby: env.CAMERA_STANDBY !== '0',
     // 拡大・縮小（1080p でない映像・演者 PIP）を計算するスレッドの数。0 で、合成のスレッドで計算する（遅い）
     scaleThreads: env.SCALE_THREADS === '0' ? 0 : num('SCALE_THREADS', 4),
+    // 符号化のプロセスへの絵の渡し方: shm（既定。共有メモリ。使えなければパイプになる）／pipe（前からのパイプ）。
+    // encoder.mjs の説明（2026-12-07。16 §13.7）
+    frameTransport: String(env.FRAME_TRANSPORT || 'shm').trim().toLowerCase() === 'pipe' ? 'pipe' : 'shm',
     // 出力の映像の種別（中継サーバ・端末への知らせ方。符号化器の動きが変わる）: camera／screenshare
     outputSource: String(env.OUTPUT_SOURCE || 'camera').toLowerCase() === 'screenshare' ? 'screenshare' : 'camera',
     outputs: codecs.map((codec) => ({ codec, room: `out-${codec}`, bitrate: num(`BITRATE_${codec.toUpperCase()}`, DEFAULT_BITRATE[codec] || 4_000_000) })),

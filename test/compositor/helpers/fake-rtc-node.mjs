@@ -36,6 +36,11 @@ export class Room extends EventEmitter {
     this.connected = false;
     this.name = null;
     this.token = null;
+    // 送出の側（encoder-worker.mjs）: 公開は、できたことにするだけ
+    this.localParticipant = {
+      publishTrack: async (track) => ({ sid: `PUB_${track.name}`, track }),
+      unpublishTrack: async () => {},
+    };
     world.rooms.push(this);
   }
 
@@ -85,6 +90,33 @@ export class VideoStream extends ReadableStream {
       cancel() { track.controllers.delete(ctl); world.streams.delete(ctl); },
     });
   }
+}
+
+// ---------- 送出の側（符号化の子プロセス encoder-worker.mjs が使う分） ----------
+// 本物の子プロセスを、この偽物を読ませて起動する試験（encoder.test.js）のため。符号化へ渡された絵（captureFrame）は、
+// 中身の要約（先頭・末尾・全部の和）を、親（試験）へ知らせる（{type: 'test:frame'}。合成プログラムの親側は、知らない種類として読み飛ばす）
+export const TrackSource = Object.freeze({ SOURCE_CAMERA: 1, SOURCE_SCREENSHARE: 3 });
+export class TrackPublishOptions {
+  constructor(o) { Object.assign(this, o); }
+}
+export class VideoFrame {
+  constructor(data, width, height, type) { this.data = data; this.width = width; this.height = height; this.type = type; }
+}
+export class VideoSource {
+  constructor(width, height) { this.width = width; this.height = height; this.closed = false; }
+
+  captureFrame(vf) {
+    if (this.closed) throw new Error('VideoSource is closed');
+    if (!process.env.ENCODER_CONFIG || typeof process.send !== 'function') return;
+    let sum = 0;
+    for (let i = 0; i < vf.data.length; i++) sum = (sum + vf.data[i]) >>> 0;
+    process.send({ type: 'test:frame', len: vf.data.length, first: vf.data[0], last: vf.data[vf.data.length - 1], sum, width: vf.width, height: vf.height });
+  }
+
+  async close() { this.closed = true; }
+}
+export class LocalVideoTrack {
+  static createVideoTrack(name, source) { return { name, source }; }
 }
 
 /** 受信した絵（I420。明るさは y で塗る）。奇数の大きさは、実物と同じ並び */

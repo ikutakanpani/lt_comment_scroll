@@ -8,6 +8,8 @@
 // 出力の 1 枚は、主の映像の 1 枚が届いたらすぐ作る（出力側の時計に合わせて待たない＝遅延を足さない）。
 // 主の映像が止まっている間（動きの無いスライドの画面共有は、ほとんど絵が届かない）は、演者 PIP の 1 枚が届いたときに作る
 // （演者 PIP の動きを、主の映像の届き方に引きずらせない）。
+// 主の映像（割込み中は演者映像）が、内容が変わっていないのに途切れたら（異常）、黒にしないで最後の絵を出し続ける
+// （2026-12-07。doc/v2/09_portal_pwa.md §7.17。下の「映像が途切れたとき」）。
 // 復号はこのプロセスの中（SDK＝libwebrtc）。符号化と送出は子プロセス（encoder.mjs）に任せる: GPU の復号（NVDEC）は 1 回あたり
 // 50 ms ほど遅く、GPU の符号化（NVENC）は速いので、「復号はソフトウェア・符号化は GPU」にするため（プロセスごとにしか選べない）。
 import { Room, RoomEvent, TrackKind, VideoBufferType, VideoCodec, VideoStream } from '@livekit/rtc-node';
@@ -40,16 +42,18 @@ const sourceKeyOf = (p) => (p ? `${p.id}:${p.sourceKind}:${p.sourceDeviceId || '
  * @param {{start:()=>void, capture:(data:Uint8Array)=>void, stats:()=>object, stop:()=>Promise<void>}} o.encoder 符号化と送出（encoder.mjs）
  * @param {{fetchViewToken:(body:object)=>Promise<{url:string,token:string,room:string}>, fetchImage:(url:string)=>Promise<Buffer>}} o.source
  * @param {(buf:Buffer, w:number, h:number)=>Promise<object>} o.decodeOverlay 画像 → 重ねる用の絵（overlay.mjs）
- * @param {(frame:{width:number,height:number,data:Uint8Array}, t:number)=>void} [o.onCompose] 出す直前の絵（自己診断用）
+ * @param {(frame:{width:number,height:number,data:Uint8Array}, t:number)=>void} [o.onCompose] 出す直前の絵（自己診断用。
+ *   読むだけ。書き換えないこと: 何も重ねない 1 枚は、受けた絵・止めた絵そのものが渡る。16 §13.7）
  */
 let mixerSeq = 0;
 /**
  * @param {object} o … scaler: 拡大・縮小を別スレッドで行う部品（scaler.mjs。省けば、このスレッドで計算する）。
- *   inputCloseMs: 入力を閉じるのを待つ上限・retryMinMs／retryMaxMs: 取り直しの間隔（どちらも試験用に変えられる）
+ *   inputCloseMs: 入力を閉じるのを待つ上限・retryMinMs／retryMaxMs: 取り直しの間隔・swapGraceMs: 次の映像を待つ上限
+ *   （どれも試験用に変えられる）
  */
 export function createMixer({
   video, encoder, source, decodeOverlay, log = () => {}, onCompose = null, cameraStandby = true, scaler = null,
-  inputCloseMs = INPUT_CLOSE_MS, retryMinMs = RETRY_MIN_MS, retryMaxMs = RETRY_MAX_MS,
+  inputCloseMs = INPUT_CLOSE_MS, retryMinMs = RETRY_MIN_MS, retryMaxMs = RETRY_MAX_MS, swapGraceMs = SWAP_GRACE_MS,
 }) {
   const mixId = ++mixerSeq;
   const W = video.width;
@@ -67,7 +71,10 @@ export function createMixer({
     startedAt: Date.now(), frames: 0, composeMsSum: 0, composeMsMax: 0, ageMsSum: 0, ageMsMax: 0, ageCount: 0,
     switches: 0, inputLost: 0, lastError: null, deferred: 0, window: { at: now(), frames: 0, fps: 0 },
     interval: { frames: 0, composeMsSum: 0, composeMsMax: 0 }, // 前に intervalStats() を呼んでからの分（1 分ごとの記録用）
+    stillCopies: 0, // 止めた絵を、出力の大きさに合わせて作った回数（途切れるたびに多くて 1 回。1 枚ごとには増えない）
+    direct: 0, // 写さずに、主の絵の入れ物をそのまま符号化へ渡した枚数（16 §13.7）
   };
+  const canDirect = typeof encoder.direct === 'function'; // 符号化の側が「写さずに渡してよいか」を答えられるか（encoder.mjs）
   // 取れるようになった・要らなくなった: その種類（「主の映像: 」など）の最後のエラーを消す。消さないと、一度の失敗が
   // LT の管理の画面に出続ける（2026-12-06 の点検）
   const clearError = (prefix) => { if (stat.lastError && stat.lastError.startsWith(prefix)) stat.lastError = null; };
@@ -178,9 +185,57 @@ export function createMixer({
   }
 
   // ---------- 主の映像（裏で受けてから入れ替える） ----------
-  const main = { current: null, pending: null, seq: 0, key: null, showSeq: 0, retryTimer: null, retryMs: 0 };
+  // shownKey: いま主の映像の枠に出している内容（演目とその入力ソース。sourceKeyOf）。入力が入れ替わったとき（show）に変わる。
+  // 画面の状態（scene）が先に変わっても、次の映像と入れ替わるまでは前の内容のまま（前の映像を出し続けている間）
+  const main = { current: null, pending: null, seq: 0, key: null, showSeq: 0, retryTimer: null, retryMs: 0, shownKey: null };
   const cutOn = () => !!scene && cutActive(scene.camera);
   const wantKey = () => (scene ? sourceKeyOf(scene.program) : null);
+
+  // ---------- 映像が途切れたとき（異常）は、最後の絵を残す（2026-12-07。09 §7.17） ----------
+  // 内容（演目とその入力ソース・カメラ割込みの入り切り）が変わっていないのに映像が届かなくなったら、黒にしないで、最後の絵を
+  // 主の絵として出し続ける（演者 PIP・外部 PIP は、その上に今までどおり重ねる）。取り直しは裏で続き、届いたら生の絵に戻る。
+  // 残さないのは、内容が変わったとき（演目・入力ソースが入れ替わった・割込みを解除した）と、発表者が自分で止めたとき
+  // （scene.program.stopped）。止めた絵は、生の絵と同じ扱いで入れ替わる（演目を替えたら、次の映像と入れ替わる時まで出す）。
+  // keep: 最後に受けた絵（main＝演目の映像・cut＝割込みで出していた演者映像）。受けた絵（入力の latest）は 1 枚ごとに新しく
+  //   作られ、あとから書き換えられないので、指すだけでよい（写さない＝ふだんの 1 枚ごとの手間は増えない。入力を閉じても残る）。
+  //   合わせ済みの絵（fit・fitJob）は使い回して書き換えるので、覚えない。key は、その絵の内容（main は main.shownKey）
+  // still: いま出している「止めた絵」（出力の大きさ）。途切れたときに 1 度だけ作る（出力と同じ大きさの絵は、指すだけ）
+  const keep = { main: { raw: null, key: null }, cut: { raw: null, key: null } };
+  const still = { kind: null, raw: null, frame: null };
+  const programStopped = () => !!(scene && scene.program && scene.program.stopped === true);
+  // 割込みで出す演者映像の内容（どのカメラか）。形の違う画面の状態でも投げない（compose の中で使う）
+  const camSourceKey = (c) => { const s = (c && c.source) || {}; return `${s.kind || ''}:${s.deviceId || ''}`; };
+  const cutKept = () => !!keep.cut.raw && keep.cut.key === camSourceKey(scene.camera);
+  function rememberMain(raw) {
+    if (programStopped() || main.shownKey === null) { keep.main.raw = null; return; }
+    keep.main.raw = raw;
+    keep.main.key = main.shownKey;
+  }
+  /** 止めた絵（出力の大きさ）。はじめて出すときに 1 度だけ作る */
+  function stillBase(kind) {
+    const raw = keep[kind].raw;
+    if (still.kind !== kind || still.raw !== raw) {
+      let frame = raw;
+      if (raw.width !== W || raw.height !== H) {
+        // 出力と違う大きさの絵: ここで 1 度だけ合わせる（このスレッドで計算する。途切れたときの 1 回だけ）
+        frame = createFrame(W, H);
+        fillBlack(frame);
+        blit(frame, raw, containRect(raw.width, raw.height, W, H));
+        stat.stillCopies += 1;
+      }
+      still.kind = kind;
+      still.raw = raw;
+      still.frame = frame;
+      log(kind === 'cut' ? 'カメラ割込み: 演者映像が途切れました。最後の絵を出し続けます' : '主の映像が途切れました。最後の絵を出し続けます');
+    }
+    return still.frame;
+  }
+  function endStill(text) {
+    still.kind = null;
+    still.raw = null;
+    still.frame = null;
+    if (text) log(text);
+  }
 
   // 全体の書き換えの見張り（主の映像）: 前の 1 枚との差（明るさ。16 画素おき）が大きく変わったら「書き換え」とみなし、
   // そのあと小さな変化が何枚・何 ms 続いたか（＝送る側が、粗い絵から少しずつ描き直している時間）を記録する。
@@ -220,6 +275,7 @@ export function createMixer({
       // 古くなった、と印を付けておく（割込みの解除で、最新の絵で合わせ直してから出す。付けないと、割込みの間に進んだスライドが、
       // 次の 1 枚が届くまで割込み前の絵で出る。2026-12-06 の点検）
       fitJob.staleN = inp.n;
+      rememberMain(inp.latest); // 割込みの間に演目の映像が途切れたら、解除のときに、この絵（最後に受けた絵）を出す
       return;
     }
     // 1080p でない映像は、先に出力の大きさへ合わせる（別スレッド）。終わったら出す
@@ -236,12 +292,13 @@ export function createMixer({
   }
 
   /** roomId の部屋へ入れ替える（livekitView.js の show と同じ動き）。つながったら true */
-  async function show(label, roomId, conn, { hold = false } = {}) {
+  async function show(label, roomId, conn, { hold = false, key = null } = {}) {
     if (main.current && main.current.roomId === roomId) {
       if (main.pending) { main.seq += 1; const p = main.pending; main.pending = null; p.close(); }
+      main.shownKey = key; // 同じ部屋のまま、内容が替わった（同じ NanoKVM を入力にした別の演目）: 前の内容の絵は残さない
       return true;
     }
-    if (main.pending && main.pending.roomId === roomId) return true;
+    if (main.pending && main.pending.roomId === roomId) { main.pending.key = key; return true; }
     const my = ++main.seq;
     // うまくいかなかったとき、これがまだ最新の入れ替えなら、ここで取り直しを予約する。呼び出し側（showMain）に任せると、
     // 同じ部屋へ 2 回目の showMain が来て「入れ替え中」として戻った後でこの接続が失敗したときに、誰も取り直さず黒のままになる
@@ -249,21 +306,24 @@ export function createMixer({
     const failed = () => { if (main.seq === my) scheduleRetry(); return false; };
     if (main.pending) { const p = main.pending; main.pending = null; await p.close(); }
     const entry = openInput(label, roomId, conn, { onFrame: onMainFrame, onLost: onMainLost });
+    entry.key = key;
     main.pending = entry;
     const ok = await entry.ready;
     if (!ok) {
       if (main.pending === entry) main.pending = null;
       await entry.close();
-      if (main.seq === my) { const c = main.current; main.current = null; if (c) await c.close(); } // 切り替えられなかった: 前の映像は外す
+      // 切り替えられなかった: 前の映像は外す（内容が替わっていれば、前の内容の絵は残さない。同じ内容の取り直しなら残る）
+      if (main.seq === my) { const c = main.current; main.current = null; main.shownKey = entry.key; if (c) await c.close(); }
       return failed();
     }
     if (main.seq !== my || main.pending !== entry) { await entry.close(); return failed(); }
-    const until = now() + SWAP_GRACE_MS;
+    const until = now() + swapGraceMs;
     while (!entry.hasVideo && main.seq === my && main.pending === entry && (hold || now() < until)) await sleep(20);
     if (main.seq !== my || main.pending !== entry) { await entry.close(); return failed(); }
     const prev = main.current;
     main.current = entry;
     main.pending = null;
+    main.shownKey = entry.key;
     stat.switches += 1;
     log(`主の映像: ${label}${entry.hasVideo ? `（${entry.size}）` : '（映像なし）'}`);
     if (entry.hasVideo) compose(entry.lastAt);
@@ -277,6 +337,7 @@ export function createMixer({
     clearTimeout(main.retryTimer);
     main.retryMs = 0;
     main.key = null;
+    main.shownKey = null;
     clearError('主の映像: ');
     const p = main.pending;
     const c = main.current;
@@ -309,7 +370,7 @@ export function createMixer({
     try {
       const t = await source.fetchViewToken({ programId: program.id });
       if (my !== main.showSeq) return;
-      const ok = await show(`演目「${program.title}」`, `${t.url}|${t.room}`, t);
+      const ok = await show(`演目「${program.title}」`, `${t.url}|${t.room}`, t, { key });
       if (my !== main.showSeq) return;
       if (ok === false) return; // 取り直しは show() が予約している
       main.retryMs = 0;
@@ -334,8 +395,9 @@ export function createMixer({
     return use ? cameraKey(c) : null;
   }
   const camFrame = () => (cam.input && cam.input.hasVideo ? cam.input.latest : null);
-  // 割込みで演者映像が出ているか（割込み中でも、演者映像が届くまでは演目の映像のまま。14 §7）
-  const cutShown = () => cutOn() && !!camFrame();
+  // 割込みで演者映像が出ているか（割込み中でも、演者映像が届くまでは演目の映像のまま。14 §7）。出していた演者映像が
+  // 途切れて、最後の絵を出している間も「出ている」（09 §7.17）
+  const cutShown = () => cutOn() && (!!camFrame() || cutKept());
   // 演者 PIP の絵（切り抜いて縮めたもの）。演者映像の 1 枚が届いたとき・位置や切り抜きが変わったときに作っておき、出力を作る
   // ときは写すだけにする（縮める処理が重い。主の映像の 1 枚が届いてから送り出すまでの時間に、これを入れない）
   const pipPatch = { frame: null, rect: null };
@@ -531,13 +593,20 @@ export function createMixer({
     // 早く届いた分を捨てると、30 fps の入力から 25〜27 fps しか出なかった（2026-12-06 本番の合成サーバで見つけた）。
     if (t0 - lastComposeAt < minGap) { stat.deferred += 1; kick(); return; }
     const cf = camFrame();
-    const cutNow = cutOn() && !!cf;
+    const cutWant = cutOn();
+    // 覚えている絵のうち、内容が変わったものを捨てる（09 §7.17）: 演目・入力ソースが入れ替わった・発表者が止めた／
+    // 割込みを解除した・割込みのカメラが替わった
+    if (keep.main.raw && (keep.main.key !== main.shownKey || programStopped())) keep.main.raw = null;
+    if (keep.cut.raw && (!cutWant || keep.cut.key !== camSourceKey(scene.camera))) keep.cut.raw = null;
+    // 割込みで演者映像を出す: 届いている、または、出していたのが途切れた（最後の絵を出す）
+    const cutNow = cutWant && (!!cf || !!keep.cut.raw);
     if (cutNow !== cam.cutShown) {
       cam.cutShown = cutNow;
       stat.switches += 1;
-      log(cutNow ? `カメラ割込み: 演者映像へ入れ替えました（${cam.input.size}）` : 'カメラ割込み: 演目の映像へ戻しました');
+      log(cutNow ? `カメラ割込み: 演者映像へ入れ替えました（${cam.input ? cam.input.size : ''}）` : 'カメラ割込み: 演目の映像へ戻しました');
     }
-    const mainInp = cutNow ? cam.input : (main.current && main.current.hasVideo ? main.current : null);
+    const kind = cutNow ? 'cut' : 'main';
+    const mainInp = cutNow ? (cf ? cam.input : null) : (main.current && main.current.hasVideo ? main.current : null);
     const m = mainInp ? mainInp.latest : null;
     // 1080p でない主の映像（別スレッドで合わせる場合）: 合わせた絵がまだ無ければ、いまは出さない（前の絵のまま。黒をはさまない）
     let base = m;
@@ -546,13 +615,34 @@ export function createMixer({
       else if (fitJob.front && fitJob.frontN === mainInp.n && fitJob.staleN !== mainInp.n) base = fitJob.front;
       else { requestFit(mainInp, arrivedAt); return; }
     }
+    if (m) {
+      // 生の絵を出す: 最後の絵として覚える（指すだけ）。止めた絵を出していたなら、手放す
+      if (cutNow) { keep.cut.raw = m; keep.cut.key = camSourceKey(scene.camera); } else rememberMain(m);
+      if (still.kind) endStill(still.kind !== kind ? '' : (cutNow ? 'カメラ割込み: 演者映像が戻りました' : '主の映像が戻りました'));
+    } else if (keep[kind].raw) {
+      base = stillBase(kind); // 途切れた（内容は変わっていない）: 最後の絵を出し続ける
+    } else if (still.kind) {
+      endStill('止めた絵を消しました（内容が変わった・発表者が配信を止めた）');
+    }
     lastComposeAt = t0;
-    const out = pool[poolAt];
-    poolAt = (poolAt + 1) % pool.length;
-    if (!base) fillBlack(out);
-    else copyFrame(out, base);
-    if (!cutNow && m && cf && pipShown() && pipPatch.rect) blit(out, pipPatch.frame, pipPatch.rect);
-    if (ovl.image && ovl.rect && m) blendOverlay(out, ovl.image, ovl.rect.x, ovl.rect.y);
+    // 演者 PIP・外部 PIP は、主の絵（生の絵・止めた絵）があるときに重ねる（黒の上には重ねない。今までどおり）
+    const pipDraw = !cutNow && !!base && !!cf && pipShown() && !!pipPatch.rect;
+    const ovlDraw = !!ovl.image && !!ovl.rect && !!base;
+    let out;
+    if (base && !pipDraw && !ovlDraw && canDirect && encoder.direct() && base.data.length === pool[0].data.length) {
+      // 何も重ねない 1 枚（PIP も外部 PIP も無い画面・割込みの絵）: 写さずに、主の絵の入れ物をそのまま符号化へ渡す
+      // （2026-12-07。16 §13.7。1 枚 3 MB の複写を 1 回減らす）。渡す先が、戻るまでに使い終える（共有メモリへ書き終える）とき
+      // だけ（encoder.direct()）。パイプで渡すときは、前のとおり写す。主の絵（受けた絵・合わせた絵・止めた絵）には、書き込まない
+      out = base;
+      stat.direct += 1;
+    } else {
+      out = pool[poolAt];
+      poolAt = (poolAt + 1) % pool.length;
+      if (!base) fillBlack(out);
+      else copyFrame(out, base);
+      if (pipDraw) blit(out, pipPatch.frame, pipPatch.rect);
+      if (ovlDraw) blendOverlay(out, ovl.image, ovl.rect.x, ovl.rect.y);
+    }
     if (onCompose) onCompose(out, t0);
     encoder.capture(out.data);
     const dt = now() - t0;
@@ -591,6 +681,10 @@ export function createMixer({
       clearInterval(idleTimer);
       clearTimeout(kickTimer);
       clearTimeout(ovl.retryTimer);
+      // 覚えている絵・止めた絵を手放す
+      keep.main.raw = null;
+      keep.cut.raw = null;
+      endStill('');
       // 符号化と入力を並べて止める。前は 入力 → 符号化 の順に待っていたので、入力の切断が返らないと符号化の子プロセスが
       // 送出の部屋に残り、止める処理も終わらなかった（2026-12-06 の点検）。入力を閉じる待ちには上限がある（inputCloseMs）
       const [enc] = await Promise.allSettled([(async () => encoder.stop())(), clearMain(), closeCam()]);
@@ -613,8 +707,12 @@ export function createMixer({
         holdMs: { avg: stat.ageCount ? +(stat.ageMsSum / stat.ageCount).toFixed(2) : 0, max: +stat.ageMsMax.toFixed(2) },
         main: cutShown() ? { ...inputOf(cam.input), label: 'カメラ割込み' } : inputOf(main.current), pending: inputOf(main.pending), cut: cutOn(),
         program: inputOf(main.current), cameraPip: inputOf(cam.input), pipShown: pipShown(), cameraStandby, overlay: ovl.image ? { ...ovl.rect } : null,
-        ...(() => { const e = encoder.stats(); return { outputs: e.outputs, encoder: { mode: e.mode, dropped: e.dropped, restarts: e.restarts } }; })(),
+        // transport: 符号化のプロセスへの絵の渡し方（shm＝共有メモリ／pipe）。directFrames: 写さずに渡した枚数（16 §13.7）
+        ...(() => { const e = encoder.stats(); return { outputs: e.outputs, encoder: { mode: e.mode, dropped: e.dropped, restarts: e.restarts, transport: e.transport || null } }; })(),
+        directFrames: stat.direct,
         switches: stat.switches, inputLost: stat.inputLost, lastError: stat.lastError, deferred: stat.deferred,
+        // 映像が途切れて、最後の絵を出しているか（09 §7.17）。heldKind: main＝演目の映像／cut＝割込みの演者映像
+        held: !!still.kind, heldKind: still.kind, heldSize: still.raw ? `${still.raw.width}x${still.raw.height}` : null, heldCopies: stat.stillCopies,
         rewrites: rw.count, lastRewrite: rw.last,
         memMb: Math.round(process.memoryUsage().rss / 1048576),
       };

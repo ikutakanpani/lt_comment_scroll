@@ -153,6 +153,7 @@
 | メソッド・パス | 権限 | 内容 |
 |---|---|---|
 | `POST /api/livekit/publish-token {programId}` | `program.publish` | `{url, token, room, publishAudio, streamQuality, fallbackUrl?}`（演目の中継サーバ。`streamQuality` は大会 → テナントの設定で、発表ページが画質を決める）。第 2 段階は同時配信数の上限も判定 |
+| `POST /api/livekit/publish-stopped {programId}` | `program.publish` | 発表者が自分で配信を止めた（「配信停止」・ブラウザの「共有を停止」）ことの知らせ（2026-12-07。[09](09_portal_pwa.md) §7.17）。発表ページが、切る前に送る。応答 `{ok: true}`。LT は、その演目に「発表者が止めた」の印を付ける（メモリの中だけ。その演目の部屋で次に映像の送出が始まったら消える。LT を起動し直すと消える）。印は、演目の表現の `stopped` と `live:status` の `stopped` で画面へ、サーバ合成の仕事の `scene.program.stopped` で合成プログラムへ伝わる |
 | `POST /api/livekit/view-token {programId}` または `{trackId}` | `event.view`／割り当てたキオスク（W8） | 視聴 `{programId, url, token, room, sourceId, sourceKind}`。演目の実効ソース（画面共有か NanoKVM か）を解決し、そのサーバの URL を返す。`{trackId}` はオンエアの演目（待機なら `{programId: null}`）。画面は `url` と `room` で映像の切替（ダブルバッファ）を見分ける。トラックの一般参加者への映像の公開が OFF なら、運営（`event.operate`）とキオスク以外は `403 VIDEO_CLOSED`（[07](07_media_servers.md) §17） |
 | `POST /api/livekit/preview-token {programId, kind?}` または `{deviceId, trackId}` | `event.operate` | 1 ソースのプレビュー `{url, token, room, sourceId, sourceKind}`（30 分）。`{programId}` は演目の実効ソース（オーバーレイ編集）、`{programId, kind: "screen"}` は入力ソースによらず演目の画面共有の部屋（会場コントロールの行の「プレビュー」。v1 と同じ。2026-12-01）、NanoKVM はトラックの大会に括り付けたものだけ。`kind` が `"screen"` 以外・`deviceId` と一緒なら `400 VALIDATION_ERROR` |
 | `POST /api/livekit/multiview-token {trackId}` | `event.operate` | 一括プレビュー（需要を延長。既定 30 秒・`PREVIEW_DEMAND_TTL_MS`）。`{ttlSec, onAirProgramId, tiles, devices, servers: [{url, room, token}]}`（中継サーバごとの接続。[07](07_media_servers.md) §15）。変換キーがどのサーバにも無ければ `503 PREVIEW_UNCONFIGURED` |
@@ -355,7 +356,7 @@
 | `overlay:update`・`overlay:visible` | `track:{id}`（`overlay:update` は、送出元のデバイスの削除（`deviceId: null`・`hasImage: false`）・無効化・キーの再発行（`hasImage: false`）でも届く。2026-12-01） | 同名 |
 | `camera:update`・`camera:live`・`camera:pip-visible` | `track:{id}` | （新規。演者映像の状態・配信の状態・演目ごとの演者 PIP の表示。2026-12-06。[14](14_presenter_camera.md) §12） |
 | `track:compose` | `track:{id}` | （新規。サーバ合成の入り切り `{trackId, active}`。トラックに追従する画面は、完成映像の部屋へ移る・端末合成へ戻る。2026-12-06。[16](16_server_compose.md) §6.3・§7.1） |
-| `live:status` | `event:{id}` | `stream:status` |
+| `live:status` | `event:{id}` | `stream:status`（`{programId, live, startedAt, stopped}`。`stopped`＝発表者が自分で配信を止めた。印が付いた・消えたときも、この知らせを送る。2026-12-07。[09](09_portal_pwa.md) §7.17） |
 | `device:dm-scale`・`device:assignment` | `device:{id}` | `device:dm-scale`・（新規。キオスクの割当変更を即時に） |
 | `session:ended` | 対象の接続 | （新規。切断の直前。`{reason}`。理由の一覧は §4.1） |
 | `event:changed` | `event:{id}` | （新規。大会の情報・トラック・演目の構成が変わった。画面は `GET /api/t/{tenant}/e/{event}` を取り直す） |
@@ -379,7 +380,7 @@
 | `program:set-source` | `{programId, sourceKind, sourceDeviceId}`。オンエア中の演目なら `track:on-air` を送り直す（視聴側は実効ソースを取り直す。v1 と同じダブルバッファ） |
 | `control:join` | `{trackId, memos: {programId: memo}}` |
 | `programs:reorder` | `{trackId, order}`。知らせ `programs:order {trackId, order}` |
-| 演目（`program`・`program:update`・`track:on-air` の `program`） | `{id, eventId, trackId, title, description, speakerLabel, sortOrder, status, scheduledAt, durationMin, sourceKind, sourceDeviceId, overlayVisible, cameraPipVisible, live, startedAt}`（運用メモ・中継サーバは含めない。`cameraPipVisible` は演者 PIP の表示。2026-12-06） |
+| 演目（`program`・`program:update`・`track:on-air` の `program`） | `{id, eventId, trackId, title, description, speakerLabel, sortOrder, status, scheduledAt, durationMin, sourceKind, sourceDeviceId, overlayVisible, cameraPipVisible, live, startedAt, stopped}`（運用メモ・中継サーバは含めない。`cameraPipVisible` は演者 PIP の表示。2026-12-06。`stopped` は「発表者が自分で配信を止めた」の印（`POST /api/livekit/publish-stopped`。次に配信が始まるまで true。画面共有の映像のことなので、画面は `sourceKind` が `screen` のときだけ見る）。大会の中身（`GET /api/t/{tenant}/e/{event}`）の演目・入室の応答の演目にも載る。会場モニター・視聴ページは、映像が途切れても最後の絵を残すが、`stopped` の演目は残さない。2026-12-07。[09](09_portal_pwa.md) §7.17） |
 | コメント | `{id, programId, displayName, body, status, edited, createdAt, updatedAt, reactions, author}` |
 | 演者映像（`camera`・`camera:update`・演者映像の操作の応答の `camera`） | `{trackId, enabled, pipEnabled, cutEnabled, source: {kind, deviceId}, live, pip: {x, y, w}, crop: {x, y, w, h}, cut, deckRow2}`（2026-12-06。[14](14_presenter_camera.md) §12） |
 | PIP（`overlay`・`overlay:update`） | `{trackId, deviceId, hasImage, version, x, y, w, h, lockGeometry, imageUrl}`（送出元のデバイスが無効の間は、`track:join`・PIP の操作の応答・知らせのどれでも `hasImage: false`・`imageUrl: null`。2026-12-01） |

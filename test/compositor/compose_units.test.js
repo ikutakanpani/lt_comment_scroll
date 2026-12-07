@@ -82,13 +82,32 @@ test('絵を置く: 同じ大きさはそのまま・大きく縮めるときは
   assert.equal(dst.data[12 * 64 + 10], 16, '下の外は黒のまま');
   assert.equal(dst.data[p[1].off + 2 * 32 + 5], 90, 'U');
   assert.equal(dst.data[p[2].off + 5 * 32 + 12], 240, 'V');
-  // 3 分の 1 に縮める（4 倍未満）: 範囲の画素をすべて平均する。市松模様（0 と 200）は 3×3 の平均（89 か 111）になる（点を拾うだけだと 0 か 200）
+  // 3 分の 1 に縮める: 元の画素をすべて使う（2×2 の平均で半分にしてから、残りを補間で合わせる。16 §13.7）。
+  // 市松模様（0 と 200）は、どこも平均の 100 になる（点を拾うだけだと 0 か 200）
   const big = createFrame(48, 24);
   for (let y = 0; y < 24; y++) for (let x = 0; x < 48; x++) big.data[y * 48 + x] = (x + y) % 2 ? 200 : 0;
   const small = createFrame(16, 8);
   blit(small, big, { x: 0, y: 0, w: 16, h: 8 });
-  for (const i of [0, 7, 16 * 4 + 3, 16 * 8 - 1]) assert.ok([89, 111].includes(small.data[i]), `3×3 の平均: ${small.data[i]}`);
-  // 4 倍以上に縮める: 1 つおきに読む（速さのため）。範囲の全体から均等に拾うので、なだらかな絵は平均とほぼ同じ・一様な絵はそのまま
+  for (const i of [0, 7, 16 * 4 + 3, 16 * 8 - 1]) assert.equal(small.data[i], 100, `平均: ${small.data[i]}`);
+  // なだらかな絵（x + y）を 2.4 分の 1 に（演者 PIP の縮め方と同じ比）: 面積の平均とほぼ同じ
+  const slope = createFrame(240, 120);
+  for (let y = 0; y < 120; y++) for (let x = 0; x < 240; x++) slope.data[y * 240 + x] = (x + y) >> 1;
+  const s24 = createFrame(100, 50);
+  blit(s24, slope, { x: 0, y: 0, w: 100, h: 50 });
+  for (const [x, y] of [[0, 0], [37, 21], [99, 49]]) {
+    const want = ((x + 0.5) * 2.4 - 0.5 + (y + 0.5) * 2.4 - 0.5) / 2;
+    assert.ok(Math.abs(s24.data[y * 100 + x] - want) <= 1.5, `(${x},${y}): ${s24.data[y * 100 + x]} ≒ ${want}`);
+  }
+  // ちょうど半分: 2×2 の平均そのもの。出力の一部（位置をずらして置く）でも、まわりを書き換えない
+  const quad = createFrame(8, 4);
+  quad.data.set([10, 20, 30, 40, 50, 60, 70, 80, 30, 40, 50, 60, 70, 80, 90, 100, 0, 0, 0, 0, 255, 255, 255, 255, 0, 4, 0, 0, 255, 255, 255, 251]);
+  const halfOut = createFrame(8, 4);
+  halfOut.data.fill(9);
+  blit(halfOut, quad, { x: 2, y: 2, w: 4, h: 2 });
+  assert.deepEqual([...halfOut.data.subarray(16, 24)], [9, 9, 25, 45, 65, 85, 9, 9]);
+  assert.deepEqual([...halfOut.data.subarray(24, 32)], [9, 9, 1, 0, 255, 254, 9, 9]);
+  assert.ok([...halfOut.data.subarray(0, 16)].every((v) => v === 9), '上の行は書き換えない');
+  // 4 倍以上に縮める: 半分にするのを 2 回。なだらかな絵は平均とほぼ同じ・一様な絵はそのまま
   const grad = createFrame(128, 64);
   for (let y = 0; y < 64; y++) for (let x = 0; x < 128; x++) grad.data[y * 128 + x] = x + y;
   const tiny4 = createFrame(16, 8);
@@ -187,6 +206,26 @@ test('拡大・縮小を別スレッドで並列に行う（scaler.mjs）: 結�
     // 別々の用途は同時に頼める
     const [a, b] = await Promise.all([sc.scale('main', src, null, got, rect), sc.scale('pip', src, null, pipGot, { x: 0, y: 0, w: 240, h: 180 })]);
     assert.deepEqual([a, b], [true, true]);
+    // 出力が大きいとき（1080p の全面）は帯に分けて並列に計算する（小さい出力は 1 本。16 §13.7）。帯に分けても、どの縮め方・
+    // 広げ方でも、1 つのスレッドで計算したものと 1 画素も違わない（帯の境目で、要る行が欠けない）
+    const cases = [
+      ['広げる（1656×972 の画面共有）', 1656, 972, null],
+      ['少し縮める（1.5 分の 1）', 2880, 1620, null],
+      ['ちょうど半分（4K）', 3840, 2160, null],
+      ['半分にしてから補間（2.5 分の 1）', 4800, 2700, null],
+      ['半分を 2 回（5 分の 1 に近い切り抜き）', 4800, 2700, { x: 100, y: 60, w: 4608, h: 2592 }],
+    ];
+    for (const [name, sw, sh, crop2] of cases) {
+      const s2 = createFrame(sw, sh);
+      for (let i = 0; i < s2.data.length; i++) s2.data[i] = (i * 2654435761 >>> 24) & 255;
+      const full = { x: 0, y: 0, w: 1920, h: 1080 };
+      const dr = crop2 ? { x: 480, y: 270, w: 960, h: 540 } : full; // 切り抜きは、出力の一部へ置く（1 本で計算する大きさ）
+      const want2 = createFrame(1920, 1080);
+      blit(want2, s2, dr, crop2);
+      const got2 = sc.createFrame(1920, 1080);
+      assert.equal(await sc.scale('main', s2, crop2, got2, dr), true);
+      assert.ok(Buffer.from(got2.data).equals(Buffer.from(want2.data)), name);
+    }
   } finally {
     await sc.close();
   }

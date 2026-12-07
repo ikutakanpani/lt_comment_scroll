@@ -81,7 +81,49 @@ function scalePlane(dst, dOff, dStride, dx, dy, dw, dh, src, sOff, sStride, sx, 
     }
     return;
   }
+  if (sw >= 2 * dw && sh >= 2 * dh) {
+    // 縦横とも半分以下に縮める: 「2×2 の平均で半分にする」を、残りが 2 倍未満になるまで繰り返してから、残りを 2 点の補間で合わせる。
+    // 元の画素はすべて使う（細い線が消えたりちらついたりしにくいのは、面積平均と同じ）。半分にする計算は、決まった位置の 4 つを
+    // 足すだけの単純な繰り返しなので速い。1080p の演者映像を小さな PIP に縮めるのを、出力の列ごとに範囲を足していく面積平均で
+    // 行っていたときは、1 回 7.4 ms（毎秒 30 回で 1 コアの 2 割強）掛かっていた（2026-12-07 に合成サーバで測った。16 §13.7）
+    let levels = 1;
+    while ((sw >> levels) >= 2 * dw && (sh >> levels) >= 2 * dh) levels += 1;
+    const fw = sw >> levels;
+    const fh = sh >> levels;
+    const same = fw === dw && fh === dh; // ちょうど 2 倍・4 倍…: 半分にした絵が、そのまま出力
+    const my = same ? null : lerpMap(fh, dh);
+    // 半分にした絵のうち、この行の範囲（r0〜r1）の計算に要る行だけを作る
+    const f0 = same ? r0 : my.pos[r0];
+    const f1 = same ? r1 : Math.min(fh, my.pos[r1 - 1] + 2);
+    let cur = src;
+    let cOff = sOff;
+    let cStride = sStride;
+    let cx = sx;
+    let cy = sy;
+    let w = sw;
+    for (let l = 1; l <= levels; l++) {
+      const hw = w >> 1;
+      const y0 = f0 << (levels - l);
+      const y1 = f1 << (levels - l);
+      const last = l === levels;
+      if (last && same) { // 最後の段は、出力へじかに書く
+        halveRows(dst, dOff + (dy + y0) * dStride + dx, dStride, cur, cOff, cStride, cx, cy, hw, y0, y1);
+        return;
+      }
+      const out = halfBuffer(l & 1, hw * (y1 - y0));
+      halveRows(out, 0, hw, cur, cOff, cStride, cx, cy, hw, y0, y1);
+      cur = out;
+      cOff = 0;
+      cStride = hw;
+      cx = 0;
+      cy = -y0; // この段の y 行目は、置き場所の (y − y0) 行目
+      w = hw;
+    }
+    lerpRows(dst, dOff, dStride, dx, dy, dw, dh, cur, cOff, cStride, cx, cy, fw, fh, r0, r1);
+    return;
+  }
   if (sw >= 2 * dw || sh >= 2 * dh) {
+    // 縦か横の片方だけを半分以下に縮めるとき（まれ）: 面積平均。
     // 面積平均。元の画素を行ごとに先頭から順に読み、出力の列ごとの合計に足していく（読む位置の計算を画素ごとにしない。
     // 1080p の演者映像を小さな PIP に縮めるとき、ここが重ねる処理の大半だった。2026-12-06 に合成サーバで測って直した）
     // 4 倍以上に縮める向きでは、元の画素を 1 つおきに読む（範囲の全体から均等に拾うので、絵は平均に近いまま、読む量は半分。
@@ -122,20 +164,87 @@ function scalePlane(dst, dOff, dStride, dx, dy, dw, dh, src, sOff, sStride, sx, 
     }
     return;
   }
+  lerpRows(dst, dOff, dStride, dx, dy, dw, dh, src, sOff, sStride, sx, sy, sw, sh, r0, r1);
+}
+
+// 横に補間した 1 行の置き場所（値は 256 倍。スレッドごとに使い回す。上の行・下の行の 2 本）
+let lerpBufs = [new Uint16Array(0), new Uint16Array(0)];
+function lerpBuffers(n) {
+  if (lerpBufs[0].length < n) lerpBufs = [new Uint16Array(n), new Uint16Array(n)];
+  return lerpBufs;
+}
+
+/**
+ * 2 点の補間で合わせる（少し縮める・広げるとき。出力の行 r0〜r1 だけ）。
+ * 横と縦に分けて計算する: 元の行を横に補間した 1 行（幅は出力と同じ）を作っておき、出力の行は、その 2 本を縦に混ぜる。
+ * 隣り合う出力の行は元の行を共有する（広げるときは 2 本とも同じことも多い）ので、横の補間は元の行ごとに 1 回で済む。
+ * 画素ごとに 4 点を読んで混ぜていたときの、半分ほどの時間になる（2026-12-07 に合成サーバで測った。16 §13.7）
+ */
+function lerpRows(dst, dOff, dStride, dx, dy, dw, dh, src, sOff, sStride, sx, sy, sw, sh, r0, r1) {
   const mx = lerpMap(sw, dw);
   const my = lerpMap(sh, dh);
   const one = sw > 1 ? 1 : 0;
+  const xp = mx.pos;
+  const xf = mx.frac;
+  const bufs = lerpBuffers(dw);
+  let top = bufs[0]; // 元の topRow 行目を横に補間したもの
+  let bot = bufs[1];
+  let topRow = -1;
+  let botRow = -1;
   for (let y = r0; y < r1; y++) {
+    const p0 = my.pos[y];
+    const p1 = sh > 1 ? p0 + 1 : p0;
+    if (p0 !== topRow) {
+      if (p0 === botRow) { // 前の行の「下」が、この行の「上」: 入れ替えて使う
+        const t = top; top = bot; bot = t;
+        topRow = botRow; botRow = -1;
+      } else {
+        lerpRow(top, src, sOff + (sy + p0) * sStride + sx, xp, xf, one, dw);
+        topRow = p0;
+      }
+    }
+    if (p1 !== botRow) {
+      if (p1 === topRow) bot.set(top.subarray(0, dw));
+      else lerpRow(bot, src, sOff + (sy + p1) * sStride + sx, xp, xf, one, dw);
+      botRow = p1;
+    }
     const fy = my.frac[y];
-    const r0 = sOff + (sy + my.pos[y]) * sStride + sx;
-    const r1 = sh > 1 ? r0 + sStride : r0;
+    const gy = 256 - fy;
     let d = dOff + (dy + y) * dStride + dx;
-    for (let x = 0; x < dw; x++) {
-      const p = mx.pos[x];
-      const fx = mx.frac[x];
-      const a = src[r0 + p] * (256 - fx) + src[r0 + p + one] * fx;
-      const b = src[r1 + p] * (256 - fx) + src[r1 + p + one] * fx;
-      dst[d++] = (a * (256 - fy) + b * fy + 32768) >> 16;
+    if (fy === 0) for (let x = 0; x < dw; x++) dst[d++] = (top[x] + 128) >> 8;
+    else for (let x = 0; x < dw; x++) dst[d++] = (top[x] * gy + bot[x] * fy + 32768) >> 16;
+  }
+}
+
+/** 元の 1 行（base から）を、横に補間して out に置く（値は 256 倍） */
+function lerpRow(out, src, base, xp, xf, one, dw) {
+  for (let x = 0; x < dw; x++) {
+    const p = base + xp[x];
+    const fx = xf[x];
+    out[x] = src[p] * (256 - fx) + src[p + one] * fx;
+  }
+}
+
+// 半分に縮めた絵の置き場所（スレッドごとに使い回す。段を重ねるときは 2 枚を交互に使う）
+const halfBufs = [new Uint8Array(0), new Uint8Array(0)];
+function halfBuffer(i, n) {
+  if (halfBufs[i].length < n) halfBufs[i] = new Uint8Array(n);
+  return halfBufs[i];
+}
+
+/**
+ * 2×2 の平均で、縦横とも半分にする（半分にした絵の y0〜y1 行だけ。幅は hw）。
+ * 出力は out の oOff から、1 行ごとに oStride ずつ進めて置く。元の絵の (sx, sy) が、半分にした絵の左上。
+ */
+function halveRows(out, oOff, oStride, src, sOff, sStride, sx, sy, hw, y0, y1) {
+  for (let y = y0; y < y1; y++) {
+    let a = sOff + (sy + 2 * y) * sStride + sx;
+    let b = a + sStride;
+    let d = oOff + (y - y0) * oStride;
+    for (let x = 0; x < hw; x++) {
+      out[d++] = (src[a] + src[a + 1] + src[b] + src[b + 1] + 2) >> 2;
+      a += 2;
+      b += 2;
     }
   }
 }

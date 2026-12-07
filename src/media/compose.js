@@ -155,6 +155,8 @@ function createCompose({ sq, registry, liveState, live, bus = null, log = consol
           }
           const row = (await sq('SELECT * FROM programs WHERE id = $1', [t.on_air_program_id])).rows[0];
           program = programView(row);
+          // 発表者が「配信停止」を押して止めた（09 §7.17）。画面共有の映像のことなので、入力ソースが NanoKVM の間は付けない
+          program.stopped = got.source.kind === 'screen' && !!(live && live.statusOf(row.id).stopped);
           programInput = { room: got.source.room };
         }
       }
@@ -183,6 +185,9 @@ function createCompose({ sq, registry, liveState, live, bus = null, log = consol
           program: program ? {
             id: program.id, title: program.title, sourceKind: program.sourceKind, sourceDeviceId: program.sourceDeviceId,
             overlayVisible: !!program.overlayVisible, cameraPipVisible: !!program.cameraPipVisible,
+            // 発表者が止めた（2026-12-07。09 §7.17）: 合成プログラムは、演目の映像を失っても最後の絵を残すが、これが付いたら残さない。
+            // 版に入れる（押したことを、すぐ伝える）
+            stopped: !!program.stopped,
           } : null,
           // 配信中かどうか（live）は版に入れない（合成プログラムは届く映像そのもので判断する。入り切りのたびに版が変わらないように）
           camera: camera && camera.enabled ? {
@@ -282,6 +287,9 @@ function createCompose({ sq, registry, liveState, live, bus = null, log = consol
     else updateActive();
   };
   let offLive = null;
+  let offProgram = null;
+  // 演目の配信の状態の知らせ（「発表者が止めた」の印が付いた・消えたときも届く。media/index.js）: 仕事の stopped を確かめ直す
+  const onProgram = (c) => { if (c && c.programId) refreshSoon(); };
   let offRegistry = null;
 
   // ---- 合成キーが変わった（発行し直した・消した）とき、前の合成プログラムを部屋から外す ----
@@ -556,6 +564,7 @@ function createCompose({ sq, registry, liveState, live, bus = null, log = consol
         bus.on('media_servers.changed', refreshSoon);
       }
       offLive = liveState.onChange(onLive);
+      if (live && typeof live.onChange === 'function') offProgram = live.onChange(onProgram);
       // 取りこぼしと、合成プログラムの応答なし（時間切れ）に備えて確かめ直す
       timer = setInterval(() => { if (states.size || hasServers()) refresh(); }, recheckMs);
       if (timer.unref) timer.unref();
@@ -569,6 +578,7 @@ function createCompose({ sq, registry, liveState, live, bus = null, log = consol
         bus.off('media_servers.changed', refreshSoon);
       }
       if (offLive) offLive();
+      if (offProgram) offProgram();
       if (offRegistry) offRegistry();
       stopped = true;
       clearInterval(timer);

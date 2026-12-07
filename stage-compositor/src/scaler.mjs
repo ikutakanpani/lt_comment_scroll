@@ -12,9 +12,13 @@ const WORKER = new URL('./scaler-worker.mjs', import.meta.url);
  * @param {{threads?: number, log?: (m: string) => void}} [o]
  * @returns {{scale: Function, release: (purpose: string) => void, close: () => Promise<void>, threads: number}}
  */
+// 1 本のスレッドに任せる出力の広さ（画素）。これより広い出力は、この広さごとに帯に分ける（1080p の全面なら 4 本）
+const BAND_PIXELS = 480000;
+
 export function createScaler({ threads = 4, log = () => {} } = {}) {
   const n = Math.max(1, Math.min(threads, 8));
   let seq = 0;
+  let turn = 0;
   let closed = false;
   const waiting = new Map(); // id -> {resolve}
   const workers = [];
@@ -45,13 +49,16 @@ export function createScaler({ threads = 4, log = () => {} } = {}) {
     if (!sb || sb.byteLength !== size) { sb = new Uint8Array(new SharedArrayBuffer(size)); srcBufs.set(purpose, sb); }
     sb.set(src.data.subarray(0, size)); // 元の絵は、次の 1 枚で書き換わるので写しておく
     const h = dstRect.h;
-    const bands = Math.min(n, Math.max(1, Math.floor(h / 64)));
+    // 帯に分けるのは、出力が大きいとき（主の映像を出力の大きさへ合わせる）だけ。小さい出力（演者 PIP）は 1 本で足りる
+    // （計算は 1〜2 ms。4 本に分けても速くならず、スレッドを起こす分だけ損をする。2026-12-07 に合成サーバで測った。16 §13.7）
+    const bands = Math.min(n, Math.max(1, Math.floor((dstRect.w * h) / BAND_PIXELS)), Math.max(1, Math.floor(h / 64)));
+    const first = (turn++) % n; // 1 本で足りる計算が、いつも同じスレッドに集まらないように回す（合成するトラックが複数のとき）
     const jobs = [];
     for (let b = 0; b < bands; b++) {
       const y0 = (Math.floor((h * b) / bands) >> 1) << 1;
       const y1 = b === bands - 1 ? h : (Math.floor((h * (b + 1)) / bands) >> 1) << 1;
       const id = ++seq;
-      const worker = b % n;
+      const worker = (first + b) % n;
       jobs.push(new Promise((resolve) => {
         if (!workers[worker]) { resolve(false); return; } // 落ちていて、まだ作り直していない
         waiting.set(id, { resolve, worker });

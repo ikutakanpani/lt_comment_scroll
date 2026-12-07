@@ -7,6 +7,9 @@ export const Track = Object.freeze({
   Source: { ScreenShare: 'screen_share', ScreenShareAudio: 'screen_share_audio', Camera: 'camera' },
 });
 export const DisconnectReason = Object.freeze({ DUPLICATE_IDENTITY: 2 });
+// このブラウザが AV1・VP9 で送れるか（試験が __livekit.noAV1・noVP9 を置けば「送れない」）
+export const supportsAV1 = () => !(globalThis.__livekit && globalThis.__livekit.noAV1);
+export const supportsVP9 = () => !(globalThis.__livekit && globalThis.__livekit.noVP9);
 
 const log = () => {
   if (!globalThis.__livekit) globalThis.__livekit = { connects: [], disconnects: 0 };
@@ -18,7 +21,14 @@ export class Room {
     this.opts = opts;
     this.handlers = new Map();
     this.remoteParticipants = new Map();
-    this.localParticipant = { publishTrack: async () => ({}) };
+    // 送出（publishTrack）: 渡された設定を記録する。試験が __livekit.stats を置いていれば、送出の統計として返す
+    this.localParticipant = {
+      publishTrack: async (track, opts) => {
+        const l = log();
+        (l.publishes || (l.publishes = [])).push({ track, opts });
+        return { track: { getRTCStatsReport: async () => l.stats || new Map() } };
+      },
+    };
   }
 
   on(ev, fn) {
@@ -27,7 +37,10 @@ export class Room {
   }
 
   async connect(url, token) {
-    log().connects.push({ url, token, room: this });
+    // globalThis.__livekit.failConnect = true の間は、つなげない（中継サーバに届かない。つなごうとした記録は残す）
+    const l = log();
+    l.connects.push({ url, token, room: this, failed: !!l.failConnect });
+    if (l.failConnect) throw new Error('could not establish signal connection');
   }
 
   /** 試験から LiveKit の出来事を起こす（例: emit('trackSubscribed', track, publication)） */

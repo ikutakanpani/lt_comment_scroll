@@ -10,12 +10,14 @@ import {
   api, ask, connectSocket, applyTheme, streamQualityPreset, errorMessage, fetchPublishToken, keepScreenOn, loadEvent, pageContext, standaloneIos,
 } from './common.js';
 import { createDanmaku, pushReflow } from './danmaku.js';
-import { Room, RoomEvent, Track, DisconnectReason } from '/vendor/livekit-client.esm.mjs';
+import { Room, RoomEvent, Track, DisconnectReason, supportsAV1, supportsVP9 } from '/vendor/livekit-client.esm.mjs';
 // iOS のみ: Safari バックグラウンド切断の延命処理。撤去手順は ios-keepalive.js 冒頭参照。
 import { startIosKeepAlive, stopIosKeepAlive } from './ios-keepalive.js';
 // 機能2 フォールバック送出（WebCodecs H.264 → WSS → Go サイドカー）。
 import { fallbackSupported, startFallbackSender, FALLBACK_MAX_FPS } from './webcodecs-sender.js';
 import { initPwa } from './pwa.js';
+// 送出コーデックの切り替え（試験用。URL に ?codec=vp9 などを付けたときだけ。09 §2.10）
+import { PUBLISH_CODECS, codecFromSearch, encoderText, probeEncoder, probeText, readEncoder } from './publish-codec.js';
 
 const ctx = pageContext();
 const programId = ctx && ctx.program;
@@ -37,6 +39,50 @@ const startBtn = document.getElementById('p-start');
 const stopBtn = document.getElementById('p-stop');
 const fallbackToggle = document.getElementById('p-fallback');
 const danmaku = createDanmaku(document.getElementById('p-dm'));
+
+// ===== 送出コーデックの切り替え（試験用。URL の ?codec= があるときだけ働く。無ければ今までどおり H.264 で、何も出さない）=====
+const codecBox = document.getElementById('p-codec');
+const codecPick = codecFromSearch(location.search);
+const codec = { want: codecPick.codec, timer: null, probe: null };
+function codecSay(text) {
+  if (!codecBox) return;
+  codecBox.textContent = text || '';
+  codecBox.classList.toggle('hidden', !text);
+}
+/** この端末（ブラウザ）が、そのコーデックで送れるか（送れなければ H.264 で送る） */
+function canPublish(c) {
+  if (c === 'av1') return supportsAV1();
+  if (c === 'vp9') return supportsVP9();
+  return true;
+}
+/** 配信の前: ハードウェアで符号化できそうかを出す（見込み） */
+async function showCodecProbe() {
+  if (codecPick.unknown !== null) { codecSay(`送出コーデック（試験）: 「${codecPick.unknown}」は選べません（h264・vp9・av1）。H.264 で送ります`); return; }
+  if (!codec.want) return;
+  if (!canPublish(codec.want)) { codecSay(`送出コーデック（試験）: このブラウザは ${PUBLISH_CODECS[codec.want].label} で送れません。H.264 で送ります`); return; }
+  const want = codec.want;
+  const probe = await probeEncoder(want, state.quality);
+  codec.probe = probe;
+  if (!(state.live && state.room)) codecSay(probeText(want, probe)); // 配信中は、実際の符号化器の表示を上書きしない
+}
+/** 配信中: 実際に使われている符号化器を、数秒ごとに出す */
+function watchEncoder(publication) {
+  clearInterval(codec.timer);
+  if (!codec.want || !publication || !publication.track || typeof publication.track.getRTCStatsReport !== 'function') return;
+  const tick = async () => {
+    try {
+      const info = readEncoder(await publication.track.getRTCStatsReport());
+      if (state.live && state.room) codecSay(encoderText(info, codec.probe));
+    } catch (e) { /* 次の回で */ }
+  };
+  codec.timer = setInterval(tick, 3000);
+  tick();
+}
+function stopWatchEncoder() {
+  clearInterval(codec.timer);
+  codec.timer = null;
+  if (codec.want || codecPick.unknown !== null) showCodecProbe();
+}
 
 function setLive(liveFlag, note) {
   state.live = liveFlag;
@@ -109,6 +155,7 @@ async function start() {
     // プリセット表記(24fps/Mbps 等)は実挙動と異なるため互換モード専用の表記にする。
     const compatFps = Math.min(q.fps, FALLBACK_MAX_FPS);
     setLive(true, `配信中 [互換モード] ${q.width}×${q.height}・${compatFps}fps固定`);
+    if (codec.want) codecSay('送出コーデック（試験）: 互換モードは H.264 だけです');
     media.getVideoTracks()[0].addEventListener('ended', () => stop());
     return;
   }
@@ -116,17 +163,28 @@ async function start() {
   // ===== 通常モード（LiveKit WebRTC publish）=====
   const room = new Room();
   bindRoomEvents(room);
+  let publication = null;
   try {
     await room.connect(conn.url, conn.token);
     const videoTrack = media.getVideoTracks()[0];
     videoTrack.contentHint = 'motion'; // 動画も含むため動き優先（解像度は維持）
-    await room.localParticipant.publishTrack(videoTrack, {
+    // 送出コーデック: 既定は H.264。試験用の ?codec= があり、このブラウザが送れるときだけ、そのコーデックで送る。
+    // H.264 以外で送るときは、それを復号できない視聴の端末のために、H.264 を予備に付ける（要るときだけ、ブラウザが
+    // 追加で H.264 も送る。黒い画面にしない）
+    const videoCodec = codec.want && canPublish(codec.want) ? codec.want : 'h264';
+    const encoding = { maxBitrate: q.maxBitrate, maxFramerate: q.fps };
+    publication = await room.localParticipant.publishTrack(videoTrack, {
       name: 'screen',
       source: Track.Source.ScreenShare,
-      videoCodec: 'h264',
-      videoEncoding: { maxBitrate: q.maxBitrate, maxFramerate: q.fps },
+      videoCodec,
+      videoEncoding: encoding,
+      // 画面共有の送出の上限は、こちら（screenShareEncoding）で決まる。videoEncoding はカメラ用で、画面共有には使われない。
+      // 渡していなかったので、画質のプリセット（6 Mbps・24 fps など）が効かず、部品の既定（2.5 Mbps・15 fps）で送っていた
+      // （2026-12-07 に見つけた。実物のブラウザで、渡す前 2.5 Mbps・15 fps → 渡した後 6 Mbps・24 fps を確かめた）
+      screenShareEncoding: encoding,
       degradationPreference: 'maintain-resolution',
       simulcast: false,
+      ...(videoCodec === 'h264' ? {} : { backupCodec: { codec: 'h264', encoding } }),
     });
     if (conn.publishAudio && media.getAudioTracks()[0]) {
       await room.localParticipant.publishTrack(media.getAudioTracks()[0], { source: Track.Source.ScreenShareAudio });
@@ -143,6 +201,7 @@ async function start() {
   preview.srcObject = media;
   waitBox.classList.add('hidden');
   setLive(true, `配信中 [${q.label}] ${q.width}×${q.height}`);
+  watchEncoder(publication); // 試験用の ?codec= があるときだけ、実際の符号化器を出す
   startIosKeepAlive(); // iOS 以外では内部で無効化される（タップの中で始めていれば何もしない）
   // ブラウザ側の「共有を停止」ボタンにも追従する
   media.getVideoTracks()[0].addEventListener('ended', () => stop());
@@ -172,10 +231,24 @@ async function teardown(note) {
   if (room) { try { await room.disconnect(); } catch (e) { /* ignore */ } }
   preview.srcObject = null;
   waitBox.classList.remove('hidden');
+  stopWatchEncoder();
   setLive(false, note);
 }
 
-function stop() {
+// 発表者が自分で止めた（「配信停止」・ブラウザの「共有を停止」。通常の配信も互換モードも）。切る前に LT へ知らせる
+// （2026-12-07。09 §7.17: 会場の画面は、映像が途切れても最後の絵を残す。自分で止めたときだけは、今までどおり待機の表示に
+// してもらう）。知らせを待つのは 1 秒まで（届かなくても止める。そのときは、画面には最後の絵が残る）。
+// 中継サーバから切られた・別の端末が配信を始めた・ページを閉じた、では知らせない（teardown を直接呼ぶ）
+const STOP_NOTICE_WAIT_MS = 1000;
+let stopping = false;
+async function stop() {
+  if (stopping) return;
+  if (state.live) {
+    stopping = true;
+    const told = api('/api/livekit/publish-stopped', { method: 'POST', body: { programId } }).catch(() => {});
+    await Promise.race([told, new Promise((r) => setTimeout(r, STOP_NOTICE_WAIT_MS))]);
+    stopping = false;
+  }
   teardown('配信を停止しました');
 }
 
@@ -297,6 +370,8 @@ async function prepare() {
   try {
     const conn = await fetchPublishToken(programId);
     showCompat(!!conn.fallbackUrl);
+    // 画質の設定が分かった: 送出コーデックの見込み（試験用の ?codec=）を、その大きさ・コマ数で聞き直す
+    if (!state.live) { state.quality = streamQualityPreset(conn.streamQuality); showCodecProbe(); }
   } catch (e) {
     showCompat(false);
     statBox.textContent = e.code === 'FORBIDDEN' ? 'この演目を配信する権限がありません。' : errorMessage(e.code);
@@ -368,6 +443,7 @@ async function main() {
   }
   bindEdit();
   loadOwn(); // 題名・説明の編集（できるときだけ出す）
+  showCodecProbe(); // 送出コーデックの切り替え（試験用の ?codec= があるときだけ、1 行出す）
   keepScreenOn(); // 発表の間は画面を消さない
   state.socket = connectSocket();
   bindSocket();

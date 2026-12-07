@@ -291,7 +291,10 @@ function createRealtime(deps) {
   // 配信中の変化（W7 の liveState）
   const offLive = live.onChange((s) => {
     if (s && s.eventId && s.programId) {
-      io.to(rooms.event(s.eventId)).emit('live:status', { programId: s.programId, live: !!s.live, startedAt: s.live ? s.startedAt || null : null });
+      // stopped: 発表者が「配信停止」を押して止めた（09 §7.17。印が付いたときも、この知らせで伝える）
+      io.to(rooms.event(s.eventId)).emit('live:status', {
+        programId: s.programId, live: !!s.live, startedAt: s.live ? s.startedAt || null : null, stopped: !!s.stopped,
+      });
     }
     // 演者映像（14 §10.3）: ブラウザのカメラはそのトラックへ、NanoKVM はそれを演者映像に選んでいるトラックへ
     if (s && s.cameraTrackId) ctx.notify.cameraLive(s.cameraTrackId, s.live);

@@ -133,7 +133,7 @@ test('仕事: 演目を合成サーバへ載せると、合成プログラムへ
   assert.equal(j.inputs.camera, null);
   assert.deepEqual(j.scene, {
     trackId: ev.trackId,
-    program: { id: ev.programId, title: '演目', sourceKind: 'screen', sourceDeviceId: null, overlayVisible: false, cameraPipVisible: false },
+    program: { id: ev.programId, title: '演目', sourceKind: 'screen', sourceDeviceId: null, overlayVisible: false, cameraPipVisible: false, stopped: false },
     camera: null,
     overlay: null,
   });

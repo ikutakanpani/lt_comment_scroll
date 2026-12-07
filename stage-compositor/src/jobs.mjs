@@ -41,6 +41,7 @@ export const DEFAULTS = Object.freeze({
  * @param {number} o.bitrate 出力のビットレート（bps）
  * @param {string} [o.codec] 出力のコーデック（本番は h264 だけ）
  * @param {'auto'|'sw'} [o.encoderMode] 符号化（encoder.mjs の mode）
+ * @param {'shm'|'pipe'} [o.frameTransport] 符号化のプロセスへの絵の渡し方（encoder.mjs の transport）
  * @param {'camera'|'screenshare'} [o.outputSource] 出力の映像の種別（encoder.mjs の source）
  * @param {boolean} [o.cameraStandby] 演者映像をあらかじめ受けておく（mixer.mjs）
  * @param {string} [o.localLivekitUrl] 同じ機械の中継サーバの URL（あれば、完成映像と同じ中継サーバへは、ここへつなぐ）
@@ -63,6 +64,7 @@ export const DEFAULTS = Object.freeze({
  */
 export function createJobRunner({
   ltUrl, composeKey, video, bitrate, codec = 'h264', encoderMode = 'auto', outputSource = 'camera', cameraStandby = true,
+  frameTransport = 'shm',
   localLivekitUrl = '', decodeOverlay, log = () => {}, createMixer, createEncoder, fetchImpl = fetch, scaler = null, gpuStats = null,
   waitMs = DEFAULTS.waitMs, timeoutExtraMs = DEFAULTS.timeoutExtraMs, retryMinMs = DEFAULTS.retryMinMs, retryMaxMs = DEFAULTS.retryMaxMs,
   authRetryMs = DEFAULTS.authRetryMs, authStopMs = DEFAULTS.authStopMs, unavailableRetryMs = DEFAULTS.unavailableRetryMs,
@@ -126,6 +128,7 @@ export function createJobRunner({
     t.encoder = createEncoder({
       video,
       mode: encoderMode,
+      transport: frameTransport,
       source: outputSource,
       outputs: [{
         codec,
@@ -287,7 +290,8 @@ export function createJobRunner({
       out.push({
         trackId: t.trackId,
         fps: (s.output && s.output.fps) || 0,
-        main: (s.main && s.main.size) || null,
+        // 映像が途切れて最後の絵を出している間は、その印を付ける（2026-12-07。09 §7.17。LT は 32 文字までの文字列として受ける）
+        main: s.held ? `${s.heldSize || ''}（止めた絵）` : ((s.main && s.main.size) || null),
         lastError: s.lastError || null,
         dropped: (s.encoder && s.encoder.dropped) || 0,
         restarts: (s.encoder && s.encoder.restarts) || 0,

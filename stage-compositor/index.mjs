@@ -42,7 +42,7 @@ const { createScaler } = await import('./src/scaler.mjs');
 // 拡大・縮小を別スレッドで並列に行う（全トラックで共有。SCALE_THREADS=0 で使わない）
 const scaler = cfg.scaleThreads > 0 ? createScaler({ threads: cfg.scaleThreads, log }) : null;
 
-const modeText = `出力 ${cfg.video.width}x${cfg.video.height}@${cfg.video.fps}・復号=${cfg.decoder === 'sw' ? 'ソフトウェア' : 'GPU'}・符号化=${cfg.encoder === 'sw' ? 'ソフトウェア' : 'GPU があれば GPU'}`;
+const modeText = `出力 ${cfg.video.width}x${cfg.video.height}@${cfg.video.fps}・復号=${cfg.decoder === 'sw' ? 'ソフトウェア' : 'GPU'}・符号化=${cfg.encoder === 'sw' ? 'ソフトウェア' : 'GPU があれば GPU'}・符号化への絵の受け渡し=${cfg.frameTransport === 'pipe' ? 'パイプ' : '共有メモリ（使えなければパイプ）'}`;
 
 // 止め方（どの動かし方でも同じ: SIGINT・SIGTERM で、合成を止めてから終わる）
 function onSignals(stop) {
@@ -72,6 +72,7 @@ async function runJobs() {
     codec: cfg.jobs.codec,
     bitrate: cfg.jobs.bitrate,
     encoderMode: cfg.encoder,
+    frameTransport: cfg.frameTransport,
     outputSource: cfg.outputSource,
     cameraStandby: cfg.cameraStandby,
     scaler,
@@ -97,7 +98,10 @@ async function runJobs() {
       const r = m.outputs && m.outputs[0] && m.outputs[0].rtc;
       const enc = r ? `・${r.encoder || '?'} ${r.sentKbps}kbps 符号化 ${r.encodeMs ?? '-'}ms` : '';
       const c = (t.interval || m).composeMs;
-      return `${t.label}=${m.output.fps}fps・重ねる ${c.avg}ms（最大 ${c.max}）${enc}・捨てた ${m.encoder ? m.encoder.dropped : 0}`;
+      // 止めた絵: 映像が途切れて、最後の絵を出している（09 §7.17）
+      // 受け渡し: 符号化のプロセスへの絵の渡し方（shm＝共有メモリ／pipe）と、写さずにそのまま渡した枚数（起動からの通算。16 §13.7）
+      const pass = m.encoder && m.encoder.transport ? `・受け渡し ${m.encoder.transport}（そのまま ${m.directFrames || 0} 枚）` : '';
+      return `${t.label}=${m.output.fps}fps${m.held ? '・止めた絵' : ''}・重ねる ${c.avg}ms（最大 ${c.max}）${enc}・捨てた ${m.encoder ? m.encoder.dropped : 0}${pass}`;
     }).join('、');
     log(`状態: ${s.status}・合成中のトラック=${s.tracks.length}${per ? `（${per}）` : ''}・メモリ=${Math.round(process.memoryUsage().rss / 1048576)}MB`);
   }, 60000).unref();
@@ -112,6 +116,7 @@ async function runSingle() {
   const encoder = createEncoder({
     video: cfg.video,
     mode: cfg.encoder,
+    transport: cfg.frameTransport,
     source: cfg.outputSource,
     outputs: cfg.outputs.map((o) => ({
       ...o,

@@ -655,3 +655,34 @@ test('設定: 出力の幅・高さは偶数の整数に丸める。本番で LT
   }
   assert.deepEqual(loadConfig({}).warnings, [], '検証の動かし方では見ない');
 });
+
+test('絵の渡し方（FRAME_TRANSPORT。2026-12-07。16 §13.7）: 既定は共有メモリ（shm）。pipe と書けばパイプ。符号化を作るときに渡す', async (t) => {
+  const { loadConfig } = await load('config.mjs');
+  const base = { LT_URL: 'https://lt.example.com', COMPOSE_KEY: KEY };
+  assert.equal(loadConfig(base).cfg.frameTransport, 'shm');
+  assert.equal(loadConfig({ ...base, FRAME_TRANSPORT: ' PIPE ' }).cfg.frameTransport, 'pipe');
+  assert.equal(loadConfig({ ...base, FRAME_TRANSPORT: 'その他' }).cfg.frameTransport, 'shm');
+  const a = await setup(t, { jobs: [jobOf('A')] });
+  a.runner.start();
+  await until(() => a.fx.live('A'), '合成が始まる');
+  assert.equal(a.fx.encoders[0].opts.transport, 'shm');
+  const b = await setup(t, { jobs: [jobOf('A')], opts: { frameTransport: 'pipe' } });
+  b.runner.start();
+  await until(() => b.fx.live('A'), '合成が始まる');
+  assert.equal(b.fx.encoders[0].opts.transport, 'pipe');
+});
+
+test('映像が途切れて最後の絵を出している間（2026-12-07。09 §7.17）は、LT へ知らせる状態の main に印を付ける（32 文字まで）', async (t) => {
+  const { lt, fx, runner } = await setup(t, { jobs: [jobOf('A')] });
+  runner.start();
+  await until(() => fx.live('A') && lt.settled(), '合成が始まる');
+  const a = fx.live('A');
+  const base = a.stats();
+  a.stats = () => ({ ...base, main: null, held: true, heldSize: '1920x1080' });
+  for (const done of [...lt.waiters]) done(); // 待たせている応答を返す → 次の問い合わせに、いまの状態が載る
+  await until(() => lt.requests.at(-1).body.stats[0].main === '1920x1080（止めた絵）', '印の付いた状態が届く');
+  assert.ok([...lt.requests.at(-1).body.stats[0].main].length <= 32);
+  a.stats = () => base;
+  for (const done of [...lt.waiters]) done();
+  await until(() => lt.requests.at(-1).body.stats[0].main === '1920x1080', '戻ったら、印を外す');
+});

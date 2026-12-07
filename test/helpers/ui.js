@@ -50,7 +50,15 @@ async function openPage(env, client, url, { html, script, confirm = true, prompt
   w.HTMLCanvasElement.prototype.getContext = function getContext() {
     const canvas = this;
     canvas.__fills = 0;
-    return { fillStyle: '#000', fillRect() { canvas.__fills += 1; } };
+    return {
+      fillStyle: '#000',
+      fillRect() { canvas.__fills += 1; },
+      // 映像の絵を写す（会場モニターの「止めた絵」の控え。09 §7.17）。写した回数と、写した元（偽のトラックが付けた名前）を覚える
+      drawImage(src) {
+        canvas.__draws = (canvas.__draws || 0) + 1;
+        canvas.__src = src && src.dataset ? src.dataset.src || null : null;
+      },
+    };
   };
   w.Element.prototype.animate = function animate() {
     return { cancel() {}, finish() {}, set onfinish(f) { this._f = f; }, set oncancel(f) { this._c = f; } };

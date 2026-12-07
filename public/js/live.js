@@ -43,8 +43,11 @@ const state = {
   composeCheck: null, // 入り直しで「サーバ合成でない」と言われたときの、少し後の確かめ直し
   composeSeq: 0, // その確かめ直しの世代（間に track:compose が届いたら、古い答えを捨てる）
   cameraRoomId: null, // 割込みでつないだ演者映像の部屋（表に出ているかは video.currentId() と比べる）
+  // 止めた絵（09 §7.17）: shownContent＝表に出ている（止めた絵を含む）絵の内容（contentKey）、asked＝いま頼んでいる入れ替え
+  shownContent: null,
+  asked: null,
   trackId: null,
-  videoLive: false, // 映像が届いているか
+  videoLive: false, // 映像が届いているか（止めた絵を出している間は、届いていた時のまま true。実際に流れているかは playing()）
   eventTitle: '',
   seq: 0,
   retryTimer: null, // 映像につなげなかった・切れたときの取り直し
@@ -55,7 +58,8 @@ const stageEl = document.getElementById('l-stage');
 const waitBox = document.getElementById('l-wait');
 const dmLayer = document.getElementById('l-dm');
 const danmaku = createDanmaku(dmLayer);
-const video = createStageVideo(stageEl, { onLive: setLive, onDisconnected: () => scheduleRetry(), onShown });
+// freeze・shouldHold: 映像が途切れた（異常）とき、待機の表示にせず、最後の絵を残す（2026-12-07。09 §7.17）
+const video = createStageVideo(stageEl, { onLive: setLive, onDisconnected: () => scheduleRetry(), onShown, freeze: true, shouldHold });
 // 演者 PIP（外部 PIP より先に置く＝下に重なる。透過画像を飾り枠に使える）
 const cameraPip = createCameraPip(stageEl, { fetchToken: () => fetchViewToken({ trackId: state.trackId, kind: 'camera' }) });
 const overlay = createOverlay(stageEl);
@@ -103,8 +107,41 @@ function applySuppress() {
   cameraPip.setSuppressed(cutOn() || stage);
   overlay.setSuppressed(stage);
 }
+
+// ---- 映像が途切れたとき（異常）は、最後の絵を残す（2026-12-07。09 §7.17）----
+// いま出している内容（オンエアの演目・その入力ソース・カメラ割込みの入り切り。null＝映すものが無い）。これが変わっていないのに
+// 映像が届かなくなったら「異常」。運営・発表者の操作で内容が変わったときは、今までどおりの入れ替え・待機の表示にする
+const contentKey = () => (state.program || cutOn() ? `${sourceKeyOf(state.program) || ''}|${cutOn() ? 'cut' : ''}` : null);
+// 映像が実際に流れているか（止めた絵を出している間は、流れていない）
+const playing = () => state.videoLive && !video.frozen();
+// 発表者が自分で配信を止めた演目か（画面共有の映像のこと。入力ソースが NanoKVM の間は関係ない）
+const presenterStopped = () => !!(state.program && state.program.stopped && state.program.sourceKind === 'screen');
+// その部屋の絵は、演目の映像か（完成映像・割込みの演者映像ではない）
+const programRoom = (roomId) => roomId !== state.stageRoomId && roomId !== state.cameraRoomId;
+// 途切れた瞬間に聞かれる（livekitView.js）: その部屋の絵を残すか。案内を出している（公開を閉じた・見られなくなった）・
+// 映すものが無い・発表者が自分で止めた演目の映像、は残さない
+function shouldHold(roomId) {
+  if (state.goneMessage || state.closedMessage || contentKey() === null) return false;
+  return !(presenterStopped() && programRoom(roomId));
+}
+// いまの絵（映っている・止めている）と同じ内容を、映そうとしているか（取り直し・つなぎ直し・端末合成 ⇔ サーバ合成）
+const sameContent = () => state.shownContent !== null && state.shownContent === contentKey() && (playing() || !!video.frozen());
+// 入れ替えを頼む（表に出たとき、その絵の内容が分かるように覚えておく）
+function showAs(roomId, url, token, opts) {
+  state.asked = { roomId, content: contentKey() };
+  return video.show(roomId, url, token, opts);
+}
+// 発表者が自分で止めたと分かった: その演目の止めた絵を出していたら、消す（今までどおり、待機の表示）。
+// まだ映像が流れているなら何もしない（この後の途切れを、shouldHold が残さない）
+function applyStopped() {
+  const room = video.frozen();
+  if (room && presenterStopped() && programRoom(room)) video.drop();
+}
+
 // 表に出している部屋が替わった（livekitView.js）: PIP を重ねるかを、表の絵に合わせる
-function onShown() {
+function onShown(roomId) {
+  if (roomId && state.asked && state.asked.roomId === roomId) state.shownContent = state.asked.content;
+  else if (!roomId && !video.frozen()) state.shownContent = null;
   applySuppress();
   if (!stageShown()) return;
   state.cameraRoomId = null;
@@ -134,6 +171,10 @@ function syncVideo({ force = false } = {}) {
     return;
   }
   if (key !== state.sourceKey || force) showVideo(key);
+  // 映す部屋は同じまま、内容が替わった（完成映像・割込み中の演者映像は、演目が替わっても同じ部屋）: 映像が流れていれば、
+  // その絵がいまの内容。止めた絵を出していたら、前の内容の絵なので残さない
+  else if (playing()) { if (stageShown() || cameraShown()) state.shownContent = contentKey(); }
+  else if (video.frozen() && state.shownContent !== contentKey()) video.drop();
 }
 
 // 入り直しで「サーバ合成でない」と言われたが、完成映像は流れている（LT の起動の直後など）: すぐには外さず、少し後に確かめる。
@@ -170,6 +211,10 @@ async function showVideo(key) {
   state.sourceKey = key;
   const cut = cutOn();
   const program = state.program;
+  // 内容は変わっていない（取り直し・つなぎ直し・端末合成 ⇔ サーバ合成）: 新しい映像が届くまで、いまの絵（止めた絵）を残す。
+  // つなげなくても外さない（09 §7.17）。内容が替わったときは、今までどおり（届かなければ待機の表示）
+  const same = sameContent();
+  const keepOpts = same ? { hold: true, keep: true } : {};
   if (!state.videoLive) setLive(false); // 映像が出ていない間の案内を、いまの状態（待機・配信待ち・カメラ待ち）に合わせる
   try {
     // サーバ合成: 完成映像の部屋だけを受ける（入れ替えは同じダブルバッファ。黒い画面をはさまない）
@@ -180,7 +225,7 @@ async function showVideo(key) {
       if (program && video.currentId() && !stageShown() && state.underKey !== under && !(cut && cameraShown())) {
         const p = await fetchViewToken({ programId: program.id });
         if (my !== state.seq) return;
-        await video.show(`${p.url}|${p.room}`, p.url, p.token);
+        await showAs(`${p.url}|${p.room}`, p.url, p.token);
         if (my !== state.seq) return;
         state.underKey = under;
       }
@@ -199,18 +244,19 @@ async function showVideo(key) {
       state.stageRoomId = `${t.url}|${t.room}`;
       // 完成映像が届くまでは、今の絵（端末合成）のまま（hold）。つなげなくても、今の絵は外さない（keep）。
       // 表に出たら onShown が PIP を消す（2026-12-06 の点検: 1.5 秒で届かないと、映っていた絵を捨てて待機の画面にしていた）
-      const ok = await video.show(state.stageRoomId, t.url, t.token, { hold: true, keep: true });
+      const ok = await showAs(state.stageRoomId, t.url, t.token, { hold: true, keep: true });
       if (my !== state.seq) return;
       if (ok === false) { scheduleRetry(); return; }
       state.retryMs = 0;
       return;
     }
     // 演目の映像。割込み中でも、演者映像がまだ表に出ていない間は、下の映像として出しておく
-    if (program && (!cut || !cameraShown())) {
+    // （割込み中の絵を残している間は、下の映像へは替えない。演者映像が戻るのを待つ）
+    if (program && (!cut || !cameraShown()) && !(cut && same)) {
       const { url, token, room } = await fetchViewToken({ programId: program.id });
       if (my !== state.seq) return; // 切替が続いた
       state.closedMessage = null;
-      const ok = await video.show(`${url}|${room}`, url, token);
+      const ok = await showAs(`${url}|${room}`, url, token, keepOpts);
       if (my !== state.seq) return;
       if (ok === false && !cut) { scheduleRetry(); return; }
       if (ok !== false) state.underKey = sourceKeyOf(program);
@@ -221,7 +267,7 @@ async function showVideo(key) {
       if (my !== state.seq) return;
       state.closedMessage = null;
       state.cameraRoomId = `${url}|${room}`;
-      const ok = await video.show(state.cameraRoomId, url, token, { hold: true });
+      const ok = await showAs(state.cameraRoomId, url, token, { hold: true, keep: same });
       if (my !== state.seq) return;
       if (ok === false) { scheduleRetry(); return; }
       state.sourceKey = wantKey(); // 演者映像が表に出た（以後、演目が替わっても映像は取り直さない）
@@ -229,6 +275,11 @@ async function showVideo(key) {
     state.retryMs = 0;
   } catch (e) {
     if (my !== state.seq) return;
+    const final = e.code === 'FORBIDDEN' || e.code === 'NOT_FOUND' || e.code === 'VIDEO_CLOSED';
+    // 止めた絵を出している間（異常）: 視聴のトークンを取れなくても（会場の回線断では LT にも届かない）、案内は出さずに
+    // 取り直しを続ける（09 §7.17）。見られなくなった（権限・削除・公開を閉じた）ときは、今までどおり
+    if (same && video.frozen() && !final) { scheduleRetry(); return; }
+    video.drop();
     // 一般参加者への映像の公開が OFF（運営・会場の機器ではない人が開いた）: 映像を止めて案内（取り直さない。ON に戻れば知らせが来る）
     if (e.code === 'VIDEO_CLOSED') {
       state.closedMessage = errorMessage(e.code);
@@ -287,7 +338,7 @@ async function main() {
       state.camera = track.camera || null;
       const active = !!(track.compose && track.compose.active);
       // 入り直しで「サーバ合成でない」と言われても、完成映像が流れている間はすぐ外さない（少し後に確かめる）
-      if (!active && state.compose && stageShown() && state.videoLive) recheckStage();
+      if (!active && state.compose && stageShown() && playing()) recheckStage();
       else setCompose(active);
       applySuppress();
       cameraPip.update(state.camera);
@@ -327,10 +378,12 @@ async function main() {
       overlay.setRoomVisible(program.overlayVisible);
       cameraPip.setRoomVisible(program.cameraPipVisible);
       if (join && !state.gotProjection) projection.set(join.projection);
+      applyStopped();
       syncVideo(); // 再接続で同じ演目・同じソースなら取り直さない
     },
     onProgramUpdate(program) {
       state.program = program;
+      applyStopped();
       renderHead();
       overlay.setRoomVisible(program.overlayVisible);
       cameraPip.setRoomVisible(program.cameraPipVisible);
@@ -343,9 +396,14 @@ async function main() {
     //   同じ部屋ならつなぎ直さず、いまの映像の有無で表示を正す。07 §4）。
     //   止まった → ここでは幕を出さない（映像の有無は届く映像そのもので分かる。照合の一時的な失敗で「停止」と知らされても、
     //   流れている映像に幕をかけない）
+    //   発表者が自分で止めた（stopped。09 §7.17）→ 覚えておき、止めた絵を出していたら消す（待機の表示）
     onLive(x) {
+      if (state.program && typeof x.stopped === 'boolean') {
+        state.program = { ...state.program, stopped: x.stopped };
+        applyStopped();
+      }
       if (!state.program || state.program.sourceKind !== 'screen') return;
-      if (x.live && !state.videoLive && !(cutOn() && cameraShown()) && !composed()) syncVideo({ force: true });
+      if (x.live && !playing() && !(cutOn() && cameraShown()) && !composed()) syncVideo({ force: true });
     },
     // 一般参加者への映像の公開が変わった: 視聴のトークンを取り直す（OFF なら一般参加者は断られて止まる。運営・キオスクは同じ部屋のまま）
     onViewerVideo() {

@@ -1,8 +1,11 @@
 // 符号化と送出だけを行う子プロセス（encoder.mjs が起動する）。仕様: doc/v2/15_server_compose_test.md §5.1
 //
-// 親（合成）から、重ね終えた絵（I420。大きさは固定）を標準入力で続けて受け取り、コーデックごとの部屋へ送る。
+// 親（合成）から、重ね終えた絵（I420。大きさは固定）を続けて受け取り、コーデックごとの部屋へ送る。受け取り方は 2 つ
+// （親が選ぶ。encoder.mjs の説明。2026-12-07。doc/v2/16_server_compose.md §13.7）: 共有メモリ（親が「どの枠に置いたか」を
+// 知らせてくる。その枠を読んで「受け取った」と返す）／標準入力のパイプ（前からの受け取り方）。どちらも、いつでも受け取れる。
 // 親と分けるのは、GPU を「符号化には使う・復号には使わない」を選べるようにするため（この部品は、プロセスごとにしか選べない。
 // GPU の復号は 1 回あたり 50 ms ほど遅く、GPU の符号化は速い。2026-12-06 に T4 で測った）。
+import fs from 'node:fs';
 import {
   Room, RoomEvent, TrackSource, TrackPublishOptions, VideoCodec, VideoBufferType, VideoFrame, VideoSource, LocalVideoTrack,
 } from '@livekit/rtc-node';
@@ -115,10 +118,6 @@ async function warmUp(out, room) {
   log(`出力 ${out.codec}: 帯域の見積もりの引き上げを終えました（${cfg.padSec} 秒）`);
 }
 
-// 絵を受け取る（1 枚＝FRAME バイト。届いた分をつないで、そろったら送る）
-const pool = [Buffer.allocUnsafe(FRAME), Buffer.allocUnsafe(FRAME), Buffer.allocUnsafe(FRAME)];
-let poolAt = 0;
-let fill = 0;
 function emit(buf) {
   const vf = new VideoFrame(buf, W, H, VideoBufferType.I420);
   for (const o of outs) {
@@ -126,6 +125,36 @@ function emit(buf) {
     try { o.vsrc.captureFrame(vf); o.frames += 1; } catch (e) { o.error = e.message; }
   }
 }
+
+// 絵を受け取る ①共有メモリ（2026-12-07。16 §13.7）: 親が、絵を置いた枠（slot）と通し番号（seq）を知らせてくる。その枠を、
+// 符号化へ渡す入れ物へ直接読み（1 回の読み込み。細切れをつなぎ直さない）、送ってから「受け取った」（done）を返す。親は、
+// それまでその枠を書き換えない。読めなかったら、理由を付けて返す（親は、以後パイプで渡す）。
+// 入れ物は、パイプの分（下）とは別に持つ（親が途中でパイプに切り替えたとき、読みかけの絵と混ざらないように）。使うまで作らない
+const shm = cfg.shm || null; // {fd: 親から引き継いだファイルの番号, slots: 枠の数}
+let shmPool = null;
+let shmAt = 0;
+process.on('message', (m) => {
+  if (!m || m.type !== 'frame') return;
+  let error = null;
+  try {
+    if (!shm) throw new Error('共有メモリを受け取っていません');
+    if (!(Number.isInteger(m.slot) && m.slot >= 0 && m.slot < shm.slots)) throw new Error('枠の番号が違います');
+    if (!shmPool) shmPool = [Buffer.allocUnsafe(FRAME), Buffer.allocUnsafe(FRAME), Buffer.allocUnsafe(FRAME)];
+    const buf = shmPool[shmAt];
+    const n = fs.readSync(shm.fd, buf, 0, FRAME, m.slot * FRAME);
+    if (n !== FRAME) throw new Error(`読めたのは ${n} バイト`);
+    emit(buf);
+    shmAt = (shmAt + 1) % shmPool.length;
+  } catch (e) {
+    error = String((e && (e.code || e.message)) || e);
+  }
+  try { process.send(error ? { type: 'done', seq: m.seq, error } : { type: 'done', seq: m.seq }); } catch (e) { /* 親が終わった */ }
+});
+
+// 絵を受け取る ②パイプ（1 枚＝FRAME バイト。届いた分をつないで、そろったら送る）
+const pool = [Buffer.allocUnsafe(FRAME), Buffer.allocUnsafe(FRAME), Buffer.allocUnsafe(FRAME)];
+let poolAt = 0;
+let fill = 0;
 process.stdin.on('data', (chunk) => {
   let off = 0;
   while (off < chunk.length) {

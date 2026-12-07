@@ -419,6 +419,9 @@ function programView(p, live = NO_LIVE) {
     cameraPipVisible: !!p.camera_pip_visible, // 演者 PIP の表示（14 §6。トラックで「使う」のときだけ画面に出る）
     live: !!st.live,
     startedAt: st.live ? st.startedAt || null : null,
+    // 発表者が「配信停止」を押して止めた（次に配信が始まるまで）。画面は、この演目の映像が途切れても最後の絵を残さない
+    // （待機の表示にする。2026-12-07。09 §7.17）
+    stopped: !!st.stopped,
   };
 }
 

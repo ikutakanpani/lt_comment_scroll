@@ -69,6 +69,14 @@ function livekitRoutes(deps) {
     });
   }));
 
+  // ===== 発表者が自分で配信を止めた（「配信停止」・ブラウザの「共有を停止」。発表ページが、切る前に知らせる。2026-12-07。09 §7.17）=====
+  //   その演目に「発表者が止めた」の印を付ける（メモリの中だけ。次に配信が始まったら消える）。画面と合成プログラムは、映像が
+  //   途切れても最後の絵を残すが、この印のある演目は残さない。権限は配信のトークンと同じ
+  router.post('/publish-stopped', perm('program.publish', byProgram), asyncHandler(async (req, res) => {
+    await media.markStopped(req.resource.program.id);
+    res.json({ ok: true });
+  }));
+
   // ===== 演者映像の送出（ブラウザのカメラ。会場コントロールを開ける人だけ。14 §5.1）=====
   router.post('/camera-token', perm('event.operate', byTrack), asyncHandler(async (req, res) => {
     const target = await inTenant(req, (q) => media.cameraTarget(q, req.resource.track.id));

@@ -190,6 +190,7 @@ async function roleMix() {
   const encoder = createEncoder({
     video: { width: W, height: H, fps: FPS },
     mode: arg('mixmode', 'split') === 'sw' ? 'sw' : 'auto',
+    transport: cfg.frameTransport, // 絵の渡し方（FRAME_TRANSPORT=pipe で、前からのパイプと比べられる。16 §13.7）
     source: process.env.OUTPUT_SOURCE || 'camera',
     padSec: Number(process.env.PAD_SEC || 0),
     padKbps: Number(process.env.PAD_KBPS || 0),
