@@ -369,6 +369,10 @@ test('カメラ入力のウィンドウ: カメラと画質（1080p＋480p・108
   const hook = (room) => {
     room.localParticipant.publishTrack = async (t, opts) => { published2.push({ t, opts }); return { track: { sender: fakeSender } }; };
   };
+  // 送出の状態の記録（14 §5.1.1）: ウィンドウの報告が、サーバのログ（[camdiag]）まで届くこと
+  const logs = [];
+  const realInfo = env.deps.log.info;
+  env.deps.log.info = (m) => { logs.push(String(m)); };
   try {
     await until(() => page.text('#cam-title') === 'カメラ入力 — メイン' && page.$('#cam-device').options.length === 2, { msg: 'カメラの一覧' });
     assert.deepEqual([...page.$('#cam-device').options].map((o) => o.textContent), ['USB カメラ A', 'HDMI キャプチャ']);
@@ -401,6 +405,11 @@ test('カメラ入力のウィンドウ: カメラと画質（1080p＋480p・108
     // 止める → 画質を 2 層にして送り直す（1080p を本線に、480p の層を一緒に）
     click(page, page.$('#cam-stop'));
     await until(() => page.text('#cam-live') === '停止中' && !page.$('#cam-quality').disabled, { msg: '停止' });
+    // 「停止」は、切る前に LT へ知らせる（14 §7.1。割込み中でも最後の絵を残さない）。次に送り始めたら消える
+    assert.equal(env.media.live.cameraStatus(ev.trackId).stopped, true, '自分で止めた印');
+    await postWebhook(env, published(camRoom(), camRoom(), 'TR_stop1'));
+    assert.equal(env.media.live.cameraStatus(ev.trackId).stopped, false);
+    await postWebhook(env, unpublished(camRoom(), camRoom(), 'TR_stop1'));
     change(page, page.$('#cam-quality'), 'dual');
     await until(() => log.length === 4, { msg: '1080p で開き直す' });
     // 送出の中身を見るため、次の接続の publishTrack を差し替える
@@ -415,6 +424,7 @@ test('カメラ入力のウィンドウ: カメラと画質（1080p＋480p・108
       assert.deepEqual(o.videoSimulcastLayers.map((l) => [l.width, l.height, l.encoding.maxBitrate]), [[854, 480, 700000]]);
       // 実際に出ている層（解像度。2 回目からはビットレートも）を、大きい層から出す。映像を出していない層・音声は数えない
       await until(() => page.text('#cam-stat') === '送出中 [1080p＋480p] 1920×1080 ／ 854×480', { msg: '出ている層' });
+      await until(() => logs.some((l) => /^\[camdiag\] \[LT 大会 ／ メイン\] 送出を始めました: H\.264・1920×1080・取り込み —/.test(l)), { msg: '送出の状態の記録（始め）' });
       await until(() => page.text('#cam-stat') === '送出中 [1080p＋480p] 1920×1080 3.0Mbps ／ 854×480 0.7Mbps', { ms: 4000, msg: '層ごとのビットレート' });
       // 中継サーバから切れたら、止めるまで自動でつなぎ直す
       const n = globalThis.__livekit.connects.length;
@@ -425,6 +435,7 @@ test('カメラ入力のウィンドウ: カメラと画質（1080p＋480p・108
       // ほかのウィンドウが同じトラックで送り始めた（同じ identity）: 止めて、つなぎ直さない
       lastRoom().emit('disconnected', 2);
       await until(() => /ほかのウィンドウ/.test(page.text('#cam-stat')) && page.text('#cam-live') === '停止中', { msg: '2 つ目に追い出された' });
+      await until(() => logs.includes('[camdiag] [LT 大会 ／ メイン] 送出を止めました'), { msg: '送出の状態の記録（止めた）' });
       // 入力が NanoKVM に変わったら、送れない（開始できない）
       await ask(op, 'track:camera-source', { trackId: ev.trackId, kind: 'device', deviceId: kvmCam });
       await until(() => page.$('#cam-start').disabled && /NanoKVM/.test(page.text('#cam-wait')), { msg: 'NanoKVM の入力では送れない' });
@@ -432,7 +443,55 @@ test('カメラ入力のウィンドウ: カメラと画質（1080p＋480p・108
       Room.prototype.connect = realConnect;
     }
   } finally {
+    env.deps.log.info = realInfo;
     page.close();
+  }
+});
+
+test('カメラ入力のウィンドウ（サーバ合成のトラック）: 送出コーデックを選べる。VP9・AV1 は時間方向だけの階層（L1T3）で、選んだ画質どおりに送り、予備は付けない', async () => {
+  await reset();
+  // このトラックの中継サーバに合成キーを置く（＝サーバ合成のトラック。16 §4）
+  await env.su.query('UPDATE media_servers SET compose_key_hash = $1 WHERE id = $2', [crypto.randomBytes(32), env.mediaServerId]);
+  await env.media.reload();
+  const log = Object.assign([], { tracks: [] });
+  const page = await openPage(env, admin.client, '/t/demo/lt1/tr/main/camera', {
+    html: 'camera.html', script: 'camera.js', setup: (w) => fakeCameras(w, log),
+  });
+  const pubs = () => (globalThis.__livekit.publishes || []).map((x) => x.opts);
+  try {
+    await until(() => !hidden(page, '#cam-codec-wrap') && page.$('#cam-codec-sel').options.length === 7, { msg: 'コーデックのプルダウン' });
+    assert.equal(page.$('#cam-codec-sel').value, 'auto');
+    assert.equal(page.$('#cam-quality').value, '1080', '合成のトラックの既定は 1080p だけ');
+    // 配信の前の 1 行（jsdom はブラウザに符号化を聞けない＝ハード/ソフトは不明。自動の先頭の VP9）
+    await until(() => page.text('#cam-codec') === '送出コーデック: VP9（自動・不明）', { msg: '配信の前の見込み' });
+    await until(() => !page.$('#cam-start').disabled, { msg: '開始できる' });
+    click(page, page.$('#cam-start'));
+    await until(() => pubs().length === 1, { msg: '送出（VP9・1 層）' });
+    let o = pubs()[0];
+    // 空間 3 層の SVC（livekit-client の既定の L3T3_KEY）にしない。合成なので予備は付けない（既定の VP8 も）
+    assert.deepEqual([o.videoCodec, o.scalabilityMode, o.simulcast, o.backupCodec], ['vp9', 'L1T3', false, false]);
+    assert.ok(page.$('#cam-codec-sel').disabled, '送っている間は変えられない');
+    click(page, page.$('#cam-stop'));
+    await until(() => page.text('#cam-live') === '停止中' && !page.$('#cam-codec-sel').disabled, { msg: '停止' });
+    await until(() => page.text('#cam-codec') === '送出コーデック: VP9（自動・不明）', { msg: '止めたら配信の前の表示に戻る' });
+    // AV1（ソフト）に固定・画質は 1080p＋480p: 2 本の同時送出（480p の層は選んだとおり）
+    change(page, page.$('#cam-codec-sel'), 'av1:sw');
+    change(page, page.$('#cam-quality'), 'dual');
+    assert.equal(page.window.localStorage.getItem('ltcs.camera.codec'), 'av1:sw', 'カメラ入力の PC に覚える');
+    assert.equal(page.window.localStorage.getItem('ltcs_publish_codec'), null, '発表ページの選択とは別');
+    await until(() => page.text('#cam-codec') === '送出コーデック: AV1（固定・不明）' && !page.$('#cam-start').disabled, { msg: '固定の見込み' });
+    click(page, page.$('#cam-start'));
+    await until(() => pubs().length === 2, { msg: '送出（AV1・2 層）' });
+    o = pubs()[1];
+    assert.deepEqual([o.videoCodec, o.scalabilityMode, o.simulcast, o.backupCodec], ['av1', 'L1T3', true, false]);
+    assert.deepEqual(o.videoSimulcastLayers.map((l) => [l.width, l.height]), [[854, 480]]);
+    click(page, page.$('#cam-stop'));
+    await until(() => page.text('#cam-live') === '停止中', { msg: '停止' });
+  } finally {
+    page.close();
+    await env.su.query('UPDATE media_servers SET compose_key_hash = NULL WHERE id = $1', [env.mediaServerId]);
+    await env.media.reload();
+    await postWebhook(env, unpublished(camRoom(), camRoom(), 'TR_codec')); // 後の試験のために、演者映像を未配信に戻す
   }
 });
 

@@ -94,7 +94,10 @@ function renderHead() {
 // カメラ割込み中か（トラックに追従する画面だけ。演目固定の画面は入れ替えない。14 §7）
 const cutOn = () => !!ctx.track && cutActive(state.camera);
 // 割込みの演者映像が、いま表に出ているか
-const cameraShown = () => !!state.cameraRoomId && video.currentId() === state.cameraRoomId;
+const cameraShown = () => !!state.cameraRoomId && video.currentId() === state.cameraRoomId
+  && !cameraGone();
+// カメラ入力で「停止」を押して、演者映像が外れた（14 §7.1）: 部屋は表に残っていても、演者映像は出ていない扱い（下の演目の映像を出す）
+const cameraGone = () => !!(state.camera && state.camera.stopped && !state.camera.live) && !state.videoLive;
 // サーバ合成で映すか（トラックに追従する画面だけ。映すものがあるとき＝演目があるか割込み中）
 const composed = () => !!ctx.track && state.compose && !!state.trackId && (!!state.program || cutOn());
 // 完成映像が、いま表に出ているか
@@ -116,12 +119,15 @@ const contentKey = () => (state.program || cutOn() ? `${sourceKeyOf(state.progra
 const playing = () => state.videoLive && !video.frozen();
 // 発表者が自分で配信を止めた演目か（画面共有の映像のこと。入力ソースが NanoKVM の間は関係ない）
 const presenterStopped = () => !!(state.program && state.program.stopped && state.program.sourceKind === 'screen');
+// カメラ入力のウィンドウで「停止」を押した（2026-12-08。14 §7.1）: 割込み中でも、演者映像の最後の絵を残さず、演目の映像に戻す
+const cameraStopped = () => !!(state.camera && state.camera.stopped);
 // その部屋の絵は、演目の映像か（完成映像・割込みの演者映像ではない）
 const programRoom = (roomId) => roomId !== state.stageRoomId && roomId !== state.cameraRoomId;
 // 途切れた瞬間に聞かれる（livekitView.js）: その部屋の絵を残すか。案内を出している（公開を閉じた・見られなくなった）・
 // 映すものが無い・発表者が自分で止めた演目の映像、は残さない
 function shouldHold(roomId) {
   if (state.goneMessage || state.closedMessage || contentKey() === null) return false;
+  if (cameraStopped() && roomId === state.cameraRoomId) return false; // カメラ入力を自分で止めた（14 §7.1）
   return !(presenterStopped() && programRoom(roomId));
 }
 // いまの絵（映っている・止めている）と同じ内容を、映そうとしているか（取り直し・つなぎ直し・端末合成 ⇔ サーバ合成）
@@ -136,6 +142,15 @@ function showAs(roomId, url, token, opts) {
 function applyStopped() {
   const room = video.frozen();
   if (room && presenterStopped() && programRoom(room)) video.drop();
+}
+// カメラ入力を自分で止めたと分かった（14 §7.1）: 割込みの演者映像の止めた絵を出していたら捨てて、演目の映像を出し直す
+// （割込み中でも、演者映像が届くまでは演目の映像。14 §7）。まだ演者映像が流れているなら何もしない（外れたら shouldHold が残さず、
+// 送出が止まった知らせ（live: false）でここへ来る）
+function applyCameraStopped() {
+  if (!cameraStopped() || !cutOn() || !state.cameraRoomId) return;
+  if (video && video.frozen() === state.cameraRoomId) { video.drop(); syncVideo({ force: true }); return; }
+  // 演者映像が外れた後（出している部屋は空・映像は流れていない）: 演目の映像を出し直す（演者映像が戻るのは、つなぎ直しが待つ）
+  if (state.camera && !state.camera.live && !playing()) syncVideo({ force: true });
 }
 
 // 表に出している部屋が替わった（livekitView.js）: PIP を重ねるかを、表の絵に合わせる
@@ -357,7 +372,11 @@ async function main() {
       cameraPip.update(camera);
       syncVideo();
     },
-    onCameraLive(liveFlag) { if (state.camera) state.camera = { ...state.camera, live: liveFlag }; },
+    onCameraLive(liveFlag, stoppedFlag) {
+      if (!state.camera) return;
+      state.camera = { ...state.camera, live: liveFlag, stopped: stoppedFlag };
+      applyCameraStopped();
+    },
     onCameraPipVisible(visible) { cameraPip.setRoomVisible(visible); },
     onSwitch(programId) {
       const changed = programId !== state.currentId;

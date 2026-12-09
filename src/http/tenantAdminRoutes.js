@@ -17,6 +17,7 @@ const { createInvite, listInvites, revokeInvite } = require('../auth/invites');
 const { createGuestLink, updateGuestLink, listGuestLinks, revokeGuestLink } = require('../auth/guests');
 const { issueFromAdmin } = require('../auth/recovery');
 const { createNotify } = require('../realtime/notify');
+const { createProgramMoves } = require('./programMoves');
 
 const idParam = (value) => {
   if (typeof value !== 'string' || !UUID_RE.test(value)) throw errors.notFound();
@@ -253,6 +254,7 @@ function tenantAdminRoutes(deps) {
 
   router.patch('/settings', perm('tenant.settings'), asyncHandler(async (req, res) => {
     const b = req.body || {};
+    let movedRows = [];
     const out = await inTenant(req, async (q, c) => {
       const cur = (await q('SELECT settings FROM tenants WHERE id = $1 FOR UPDATE', [c.tenantId])).rows[0];
       const next = mergeSettings(cur.settings, b, { scope: 'tenant' });
@@ -264,13 +266,16 @@ function tenantAdminRoutes(deps) {
         if (!allowed.rowCount) throw errors.validation({ defaultMediaServerId: 'このテナントで使えるサーバを選んでください' });
         await q('UPDATE tenant_media_servers SET is_default = false WHERE is_default AND media_server_id <> $1', [id]);
         await q('UPDATE tenant_media_servers SET is_default = true WHERE media_server_id = $1', [id]);
+        // テナントの既定に従っているトラック（自分の中継サーバも、大会の既定も無い）の演目も、一緒に移る（07 §4）
+        movedRows = await events.alignProgramServers(q, { tenantId: c.tenantId });
       }
-      await c.audit('tenant.settings', { targetType: 'tenant', targetId: c.tenantId, details: { keys: Object.keys(b) } });
+      await c.audit('tenant.settings', { targetType: 'tenant', targetId: c.tenantId, details: { keys: Object.keys(b), ...(movedRows.length ? { movedPrograms: movedRows.length } : {}) } });
       // 一般参加者への映像の公開を変えた: テナントのトラックを見ている画面へ実効の値を知らせる（07 §17）
-      return { settings: await loadSettings(q, c.tenantId), video: 'viewerVideo' in b ? await events.viewerVideoOfTracks(q) : null };
+      return { settings: await loadSettings(q, c.tenantId), movedRows, video: 'viewerVideo' in b ? await events.viewerVideoOfTracks(q) : null };
     });
+    const mv = createProgramMoves(deps).after(out.movedRows, { tenantId: req.resource.tenant.id });
     if (out.video) createNotify(bus).viewerVideo(out.video);
-    res.json(out.settings);
+    res.json(mv.moved ? { ...out.settings, moved: mv.moved, cut: mv.cut } : out.settings);
   }));
 
   // ===== テナント共通の NG 語 =====

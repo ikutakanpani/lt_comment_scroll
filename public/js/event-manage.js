@@ -79,6 +79,10 @@ const inheritedServer = () => {
   return servers().find((s) => s.id === id) || null;
 };
 /** トラックで新しい演目に使う中継サーバ（トラック → 大会 → テナントの既定。domain/events.js と同じ順）。無ければ null */
+/** 中継サーバが替わると配信が切れる演目の確かめ（07 §4） */
+const cutConfirm = (list) => `配信中の演目（${list.map((p) => p.title).join('・')}）の配信が切れます。\n発表ページで配信を始め直すと、新しい中継サーバにつながります。続けますか？`;
+/** 演目が移った結果（応答の moved・cut） */
+const movedText = (r) => `演目 ${r.moved} 件も移しました。${(r.cut || []).length ? `配信中だった ${r.cut.length} 件（${r.cut.join('・')}）は配信が切れました。発表ページで配信を始め直してください。` : ''}`;
 const trackServer = (t) => (t.defaultMediaServerId ? servers().find((s) => s.id === t.defaultMediaServerId) || null : inheritedServer());
 const inheritLabel = (srv) => `既定に従う（${srv ? `いまは ${srv.name}` : '既定がありません'}）`;
 const inputsBound = () => state.devices.filter((d) => d.ioClass === 'input');
@@ -179,6 +183,14 @@ async function saveInfo() {
   const sendInfo = hasDrafts('em-ev-') || !qrChanged;
   const okText = sendInfo && qrChanged ? '大会の情報と会場の参加 QR のリンクを保存しました。'
     : qrChanged ? '会場の参加 QR のリンクを保存しました。' : '大会の情報を保存しました。';
+  // 既定の中継サーバを変える: 既定に従っているトラックの演目も一緒に移る（07 §4）。配信中の演目は配信が切れるので、先に確かめる
+  const nextDefault = v('em-ev-server') || null;
+  if (sendInfo && nextDefault !== (state.d.event.defaultMediaServerId || null)) {
+    const next = servers().find((s) => (nextDefault ? s.id === nextDefault : s.isDefault));
+    const follow = new Set(state.d.tracks.filter((t) => !t.defaultMediaServerId).map((t) => t.id));
+    const onLive = next ? state.d.programs.filter((p) => follow.has(p.trackId) && p.live && p.mediaServerId !== next.id) : [];
+    if (onLive.length && !confirm(cutConfirm(onLive))) return null;
+  }
   return run(async () => {
     let r = true;
     if (sendInfo) {
@@ -202,7 +214,11 @@ async function saveInfo() {
     if (qrChanged) await api(M('/qr-link'), { method: 'PUT', body: { guestLinkId: qr } });
     clearDrafts('em-qr');
     return r;
-  }, okText);
+  }, okText).then((r) => {
+    // 演目も移った（既定に従っているトラックの演目。07 §4）
+    if (r && r.moved) say(`${okText}\n${movedText(r)}`, (r.cut || []).length > 0);
+    return r;
+  });
 }
 
 /** 帯の「元に戻す」: 書きかけを捨てて、読み込んだ値に戻す */
@@ -300,10 +316,10 @@ function trackBlock(t, i, tracks) {
   ]);
 }
 
-/** トラックの設定（行を開いて出す）: 新しい演目の中継サーバ・一般参加者への映像の公開（トラックの上書き。07 §17） */
+/** トラックの設定（行を開いて出す）: 中継サーバ（演目も一緒に移る。07 §4）・一般参加者への映像の公開（トラックの上書き。07 §17） */
 function trackSettings(t) {
   const srvSel = select([{ value: '', label: inheritLabel(inheritedServer()) }, ...serverOpts()], t.defaultMediaServerId || '', {
-    'aria-label': `${t.name} の新しい演目の中継サーバ`, 'data-draft': `track:${t.id}:server`,
+    'aria-label': `${t.name} の中継サーバ`, 'data-draft': `track:${t.id}:server`,
   });
   const videoSel = select([
     { value: '', label: `大会に従う（いまは${eventVideo() ? '公開' : '会場だけ'}）` },
@@ -323,13 +339,11 @@ function trackSettings(t) {
     if ((camPipSel.value === 'on') !== !!t.cameraPip) body.cameraPip = camPipSel.value === 'on';
     if ((camCutSel.value === 'on') !== !!t.cameraCut) body.cameraCut = camCutSel.value === 'on';
     if (!Object.keys(body).length) { say('変更はありません。', false); return; }
-    // 中継サーバを変える: いまある演目は前のサーバに載ったままなので、一緒に移すかを聞く（配信中の演目は残る）
+    // 中継サーバを変える: 演目も一緒に移る（07 §4）。配信中の演目は配信が切れるので、先に確かめる
     if ('defaultMediaServerId' in body) {
       const target = body.defaultMediaServerId ? servers().find((s) => s.id === body.defaultMediaServerId) : inheritedServer();
-      const others = target ? state.d.programs.filter((p) => p.trackId === t.id && p.mediaServerId !== target.id) : [];
-      if (others.length && confirm(`「${t.name}」の演目 ${others.length} 件は、いまの中継サーバに載ったままです。これらも「${target.name}」へ移しますか？\n（配信中の演目は移しません。「キャンセル」なら、これから作る演目だけが新しいサーバに載ります）`)) {
-        body.movePrograms = true;
-      }
+      const onLive = target ? state.d.programs.filter((p) => p.trackId === t.id && p.live && p.mediaServerId !== target.id) : [];
+      if (onLive.length && !confirm(cutConfirm(onLive))) return;
     }
     const okText = [
       'defaultMediaServerId' in body ? 'トラックの中継サーバを保存しました。' : null,
@@ -342,16 +356,15 @@ function trackSettings(t) {
       state.open.delete(`track:${t.id}`); // 保存したら閉じる
       return r;
     }, okText).then((r) => {
-      // 演目も移した: 結果（移した数・配信中で残した演目）を足して出す
-      if (!r || !body.movePrograms || typeof r.moved !== 'number') return;
-      const kept = r.kept || [];
-      const warns = (r.warnings || []).map((w) => `⚠ ${w.message}`); // 同時配信の目安（演目の中継サーバを変えたときと同じ。07 §3.1）
-      say([`${okText}\n演目 ${r.moved} 件を移しました。${kept.length ? `配信中の ${kept.length} 件（${kept.join('・')}）は移していません（配信を止めてから、演目の「中継サーバ」で変えてください）。` : ''}`, ...warns].join('\n'), kept.length > 0 || warns.length > 0);
+      // 演目も移った: 結果（移した数・配信が切れた演目・同時配信の目安の警告。07 §4・§16）を足して出す
+      if (!r || !r.moved) return;
+      const warns = (r.warnings || []).map((w) => `⚠ ${w.message}`);
+      say([`${okText}\n${movedText(r)}`, ...warns].join('\n'), (r.cut || []).length > 0 || warns.length > 0);
     });
   };
   const wrap = el('div', {}, [
     el('div', { class: 'form-grid two' }, [
-      field('新しい演目の中継サーバ', srvSel, 'これから作る演目に使います'),
+      field('中継サーバ', srvSel, 'このトラックの演目が載ります'),
       field('一般参加者への映像の公開', videoSel, t.viewerVideo ? 'いまは公開' : 'いまは会場だけ'),
       field('演者 PIP', camPipSel, '演者のカメラ映像を小さく重ねる'),
       field('カメラ割込み', camCutSel, '会場の映像を演者のカメラに入れ替える'),
@@ -485,7 +498,6 @@ function programForm(p, close) {
     scheduledAt: input(toLocalInput(p.scheduledAt), { type: 'datetime-local' }),
     durationMin: input(p.durationMin ?? '', { type: 'number', min: '1', max: '600' }),
     trackId: select(state.d.tracks.map((t) => ({ value: t.id, label: t.name })), p.trackId),
-    mediaServerId: select(serverOpts(), p.mediaServerId),
     source: select([
       { value: 'screen', label: '画面共有（発表者の PC）' },
       // 演者映像に選ばれている NanoKVM は出さない（用途を分ける。14 §5.2）
@@ -498,7 +510,6 @@ function programForm(p, close) {
       { value: 'off', label: editLabel(false) },
     ], videoValue(p.presenterEditSetting)),
   };
-  if (p.live) f.mediaServerId.disabled = true;
   const archived = state.d.event.status === 'archived';
   if (archived) f.source.disabled = true; // 入力ソースは進行の操作（終了した大会では変えられない）
   // 書きかけを保つ（ほかの保存・ほかの画面の変更で読み直しても、開き直して戻す）
@@ -507,7 +518,6 @@ function programForm(p, close) {
     el('div', { class: 'form-grid' }, [
       field('題名', f.title), field('発表者の表示名', f.speakerLabel), field('コメントの受付', f.status),
       field('予定の時刻', f.scheduledAt), field('持ち時間（分）', f.durationMin), field('トラック', f.trackId, p.id === (state.d.tracks.find((t) => t.id === p.trackId) || {}).onAirProgramId ? 'オンエア中は移せません' : undefined),
-      field('中継サーバ', f.mediaServerId, p.live ? '配信中は変えられません' : undefined),
       field('入力ソース', f.source, archived ? '終了した大会では変えられません' : 'NanoKVM は、この大会に括り付けた機器から選べます'),
       field('発表者による題名・説明の編集', f.presenterEdit, '「できる」なら、発表者が発表ページから変えられます'),
     ]),
@@ -518,8 +528,12 @@ function programForm(p, close) {
           title: f.title.value.trim(), speakerLabel: f.speakerLabel.value.trim(), description: f.description.value, status: f.status.value,
           scheduledAt: fromLocalInput(f.scheduledAt.value), durationMin: f.durationMin.value === '' ? null : Number(f.durationMin.value),
         };
-        if (f.trackId.value !== p.trackId) body.trackId = f.trackId.value;
-        if (!p.live && f.mediaServerId.value !== p.mediaServerId) body.mediaServerId = f.mediaServerId.value;
+        if (f.trackId.value !== p.trackId) {
+          // 別の中継サーバのトラックへ移すと、中継サーバも替わる（07 §4）。配信中なら配信が切れるので、先に確かめる
+          const to = trackServer(state.d.tracks.find((t) => t.id === f.trackId.value) || {});
+          if (p.live && to && to.id !== p.mediaServerId && !confirm(cutConfirm([p]))) return;
+          body.trackId = f.trackId.value;
+        }
         const pe = videoInput(f.presenterEdit.value);
         if (pe !== (typeof p.presenterEditSetting === 'boolean' ? p.presenterEditSetting : null)) body.presenterEdit = pe;
         const r = await call(() => api(M(`/programs/${p.id}`), { method: 'PATCH', body }));

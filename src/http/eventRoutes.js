@@ -21,6 +21,7 @@ const { createNotify } = require('../realtime/notify');
 const devices = require('../domain/devices');
 const camera = require('../domain/camera');
 const { deviceNotifier } = require('./deviceRoutes');
+const { createProgramMoves } = require('./programMoves');
 
 const idParam = (value) => {
   if (typeof value !== 'string' || !UUID_RE.test(value)) throw errors.notFound();
@@ -96,6 +97,7 @@ function eventRoutes(deps) {
   const compose = deps.media && deps.media.compose ? deps.media.compose : null; // サーバ合成（16）
   const router = express.Router({ mergeParams: true });
   const notify = createNotify(bus);
+  const moves = createProgramMoves(deps); // 演目の中継サーバが替わった後の始末（07 §4）
   const deviceNotify = deviceNotifier(deps);
   const perm = (id) => authz.requirePermission(id);
 
@@ -158,11 +160,16 @@ function eventRoutes(deps) {
     const out = await inTenant(req, async (q, c) => {
       await events.updateEvent(q, c.eventId, b);
       await c.audit('event.update', { targetType: 'event', targetId: c.eventId, details: { keys: Object.keys(b) } });
+      // 大会の既定の中継サーバを変えた: 既定に従っているトラックの演目も、一緒に移る（07 §4）
+      const movedRows = 'defaultMediaServerId' in b ? await events.alignProgramServers(q, { eventId: c.eventId }) : [];
+      if (movedRows.length) await c.audit('event.move_programs', { targetType: 'event', targetId: c.eventId, details: { moved: movedRows.length } });
       const view = await manageView(q, c.eventId);
       // 一般参加者への映像の公開を変えた: 大会のトラックを見ている画面へ実効の値を知らせる（すぐ止める・戻す。07 §17）
-      return { view, video: videoChanged ? await events.viewerVideoOfTracks(q, { eventId: c.eventId }) : null };
+      return { view, movedRows, video: videoChanged ? await events.viewerVideoOfTracks(q, { eventId: c.eventId }) : null };
     });
+    const mv = moves.after(out.movedRows, { tenantId: req.resource.tenant.id, skipEvent: req.resource.event.id });
     changed(req);
+    if (mv.moved) Object.assign(out.view, { moved: mv.moved, cut: mv.cut });
     if (out.video) notify.viewerVideo(out.video);
     res.json(out.view);
   }));
@@ -191,32 +198,23 @@ function eventRoutes(deps) {
     const out = await inTenant(req, async (q, c) => {
       const r = await events.updateTrack(q, { eventId: c.eventId, trackId, input: b });
       await c.audit('track.update', { targetType: 'track', targetId: trackId, details: { keys: Object.keys(b) } });
-      // トラックの中継サーバを変えるとき、いまある演目もそのサーバへ移す（movePrograms: true。配信中の演目は残す。07 §4 の
-      // 「まとめて付け替え」のトラック単位。トラックの設定だけでは、これから作る演目にしか効かないため。16 §4）
+      // トラックの中継サーバを変えた: そのトラックの演目も、必ず一緒に移る（配信中の演目も。07 §4）
       let moved = [];
-      let kept = [];
       let warnings = [];
-      if (b.movePrograms === true && 'defaultMediaServerId' in b) {
-        const target = r.default_media_server_id || (await q(
-          `SELECT COALESCE(e.default_media_server_id,
-                    (SELECT media_server_id FROM tenant_media_servers WHERE tenant_id = e.tenant_id AND is_default)) AS id
-             FROM events e WHERE e.id = $1`, [c.eventId])).rows[0].id;
-        if (target) {
-          const rows = (await q('SELECT id, title FROM programs WHERE track_id = $1 AND media_server_id <> $2 ORDER BY sort_order, id', [trackId, target])).rows;
-          kept = rows.filter((p) => live.isProgramLive(p.id));
-          for (const p of rows.filter((x) => !live.isProgramLive(x.id))) {
-            moved.push((await q('UPDATE programs SET media_server_id = $2 WHERE id = $1 RETURNING *', [p.id, target])).rows[0]);
-          }
-          if (moved.length) await c.audit('track.move_programs', { targetType: 'track', targetId: trackId, details: { mediaServerId: target, moved: moved.length, kept: kept.length } });
-          // 移した先の同時配信の目安を確かめる（演目の中継サーバを 1 つずつ変えたときと同じ警告。07 §3.1。2026-12-06 の点検）
-          if (moved.length) warnings = await serverWarnings(q, c.eventId, deps.media, [target]);
+      if ('defaultMediaServerId' in b) {
+        moved = await events.alignProgramServers(q, { trackId });
+        if (moved.length) {
+          const target = moved[0].media_server_id;
+          await c.audit('track.move_programs', { targetType: 'track', targetId: trackId, details: { mediaServerId: target, moved: moved.length } });
+          // 移した先の同時配信の目安を確かめる（07 §16）
+          warnings = await serverWarnings(q, c.eventId, deps.media, [target]);
         }
       }
-      return { t: r, video: await events.viewerVideoOfTracks(q, { trackIds: [trackId] }), cam: await camera.cameraRow(q, trackId), moved, kept, warnings };
+      return { t: r, video: await events.viewerVideoOfTracks(q, { trackIds: [trackId] }), cam: await camera.cameraRow(q, trackId), moved, warnings };
     });
+    // 移した演目: 配信中なら前のサーバから発表者を外し、開いている発表ページ・視聴画面へ知らせる（次の接続から新しいサーバ。07 §4）
+    const mv = moves.after(out.moved, { tenantId: req.resource.tenant.id, skipEvent: req.resource.event.id });
     changed(req);
-    // 移した演目: 開いている発表ページ・視聴画面は、次の接続から新しいサーバを使う（07 §4）
-    for (const p of out.moved) notify.programUpdate(req.resource.event.id, events.programView(p, live));
     if ('viewerVideo' in b) notify.viewerVideo(out.video); // 一般参加者への映像の公開（07 §17）
     // 演者映像を使うかの設定（14 §4）: トラックの画面へ知らせる（使わないにしたら、出ている演者 PIP・割込みが消える）。
     // 割込み中の帯を出している発表者モニターも作り直す
@@ -231,7 +229,7 @@ function eventRoutes(deps) {
         viewerVideoSetting: t.viewer_video, viewerVideo: out.video.get(t.id),
         cameraPip: !!t.camera_pip_enabled, cameraCut: !!t.camera_cut_enabled, cameraDeviceId: t.camera_device_id,
       },
-      ...(b.movePrograms === true ? { moved: out.moved.length, kept: out.kept.map((p) => p.title), warnings: out.warnings } : {}),
+      ...('defaultMediaServerId' in b ? { moved: mv.moved, cut: mv.cut, warnings: out.warnings } : {}),
     });
   }));
 
@@ -249,8 +247,6 @@ function eventRoutes(deps) {
   router.post('/programs', perm('event.manage'), asyncHandler(async (req, res) => {
     const { p, warnings } = await inTenant(req, async (q, c) => {
       const r = await events.createProgram(q, { tenantId: c.tenantId, eventId: c.eventId, input: req.body || {} });
-      // サーバ合成のトラックの演目は、トラックの中継サーバに載せる（16 §5。断ると、作成ごと取り消される）
-      if (compose) await compose.guard.programServer(q, { trackId: r.track_id, serverId: r.media_server_id });
       await c.audit('program.create', { targetType: 'program', targetId: r.id, details: { title: r.title } });
       return { p: r, warnings: await serverWarnings(q, c.eventId, deps.media, [r.media_server_id]) };
     });
@@ -265,12 +261,11 @@ function eventRoutes(deps) {
     const b = req.body || {};
     const { p, warnings, pinned } = await inTenant(req, async (q, c) => {
       const before = (await q('SELECT track_id FROM programs WHERE id = $1 AND event_id = $2', [programId, c.eventId])).rows[0];
-      const r = await events.updateProgram(q, { eventId: c.eventId, programId, input: b, isLive: live.isProgramLive });
-      // サーバ合成のトラックの演目は、トラックの中継サーバに載せる（中継サーバを変える・ほかのトラックへ移す。16 §5）
-      if (compose && ('mediaServerId' in b || 'trackId' in b)) await compose.guard.programServer(q, { trackId: r.track_id, serverId: r.media_server_id });
+      // ほかのトラックへ移したら、中継サーバも移した先のトラックのものになる（07 §4）
+      const r = await events.updateProgram(q, { eventId: c.eventId, programId, input: b });
       await c.audit('program.update', { targetType: 'program', targetId: programId, details: { keys: Object.keys(b) } });
-      // 中継サーバ・トラックを変えたときだけ目安を確かめる（07 §3.1）
-      const assigning = 'mediaServerId' in b || 'trackId' in b;
+      // トラックを変えたときだけ目安を確かめる（07 §16）
+      const assigning = 'trackId' in b;
       // ほかのトラックへ移した: この演目に固定した出力（キオスク・発表者モニター）の割当は付いていく（FK の ON UPDATE CASCADE）。
       // 画面の接続は接続したときのトラックで認可しているので、知らせて切り直してもらう（08 §7）
       const out = [];
@@ -280,12 +275,16 @@ function eventRoutes(deps) {
       }
       return { p: r, warnings: assigning ? await serverWarnings(q, c.eventId, deps.media, [r.media_server_id]) : [], pinned: out };
     });
+    // 別の中継サーバのトラックへ移した: 配信中なら、前のサーバから発表者を外す（配信は切れる。07 §4）
+    const cut = !!(p.previous_server_id && deps.media && typeof deps.media.programMoved === 'function'
+      && deps.media.programMoved(p.id, p.previous_server_id));
     changed(req);
     notify.programUpdate(req.resource.event.id, events.programView(p, live));
     for (const x of pinned) deviceNotify.assignment(x.device, x.assignment);
     res.json({
       program: { id: p.id, trackId: p.track_id, title: p.title, status: p.status, mediaServerId: p.media_server_id, sortOrder: p.sort_order },
       warnings,
+      ...(cut ? { cut: true } : {}),
     });
   }));
 

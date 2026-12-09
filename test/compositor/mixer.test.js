@@ -535,6 +535,45 @@ test('カメラ割込み: 出していた演者映像が途切れたら、最後
   assert.deepEqual([s.out.at(-1), s.mixer.stats().held], [BLACK, false]);
 });
 
+test('カメラ割込み: カメラ入力で「停止」を押した（camera.stopped）ときは残さない。演者映像が外れたら演目の映像へ戻す（印が先でも、外れるのが先でも）', async (t) => {
+  const s = await setup(t, { opts: { swapGraceMs: 60 } });
+  const scene = (stopped) => sceneOf({ camera: { ...cameraOf({ pipEnabled: false, cut: true }), stopped } });
+  s.mixer.setScene(scene(false));
+  const program = await s.roomOf('lt-p1');
+  let cam = await s.roomOf('lt-cam');
+  const pt = program.publish('TR1');
+  pt.push(s.frame(320, 180, 60));
+  let ct = cam.publish('TC1');
+  ct.push(s.frame(320, 180, 200));
+  await until(() => s.out.at(-1) === 200, '割込みで演者映像が出る');
+  // 印が先（ウィンドウが切る前に知らせる）: 演者映像が流れている間は、そのまま割込みの絵
+  await s.again(scene(true));
+  assert.equal(s.out.at(-1), 200, '映像が流れている間は割込みのまま');
+  // 演者映像が外れた: 最後の絵を残さず、演目の映像へ
+  cam.unpublish(ct);
+  pt.push(s.frame(320, 180, 61));
+  await until(() => s.out.at(-1) === 61, '演目の映像に戻る');
+  let st = s.mixer.stats();
+  assert.deepEqual([st.held, st.cut], [false, true], '割込みは入ったまま（演者映像が届くまで演目の映像）');
+  assert.equal(count(s.logs, 'カメラ割込み: 演者映像が途切れました。最後の絵を出し続けます'), 0);
+  assert.equal(count(s.logs, 'カメラ割込み: 演目の映像へ戻しました'), 1);
+  // また送り始めた（印は消える）: 演者映像へ
+  s.mixer.setScene(scene(false));
+  ct = cam.publish('TC2');
+  ct.push(s.frame(320, 180, 210));
+  await until(() => s.out.at(-1) === 210, '演者映像が戻る');
+  // 外れるのが先（異常の扱いで最後の絵を残している）→ 後から印が届いた: 止めた絵を捨てて演目の映像へ
+  cam.unpublish(ct);
+  pt.push(s.frame(320, 180, 62));
+  await s.again(scene(false));
+  st = s.mixer.stats();
+  assert.deepEqual([s.out.at(-1), st.held, st.heldKind], [210, true, 'cut']);
+  await s.again(scene(true));
+  pt.push(s.frame(320, 180, 63));
+  await until(() => s.out.at(-1) === 63, '印が届いたら演目の映像へ');
+  assert.equal(s.mixer.stats().held, false);
+});
+
 test('出力と違う大きさの映像: ふだんは 1 枚ごとに余分に写さない。止めた絵は、途切れたときに 1 度だけ作る。止めたら手放す', async (t) => {
   const s = await setup(t, { scaler: await fakeScaler() });
   const scene = sceneOf();

@@ -84,8 +84,7 @@ test.before(async () => {
   t4 = await addMediaServer(env, { name: 'T4', wsUrl: 'wss://t4.example.test', apiUrl: lk.url, apiKey: T4.apiKey, tenantId: tA });
   await env.su.query('UPDATE media_servers SET compose_key_hash = $2 WHERE id = $1', [t4, crypto.createHash('sha256').update(KEY).digest()]);
   await env.media.reload();
-  assert.equal((await admin.client.patch(`${E}/tracks/${ev.trackId}`, { defaultMediaServerId: t4, cameraPip: true, cameraCut: true })).status, 200);
-  assert.equal((await admin.client.patch(`${E}/programs/${ev.programId}`, { mediaServerId: t4 })).status, 200);
+  assert.equal((await admin.client.patch(`${E}/tracks/${ev.trackId}`, { defaultMediaServerId: t4, cameraPip: true, cameraCut: true })).status, 200); // 演目も一緒に移る（07 §4）
   op = await socketOf(env, admin.client, sockets);
   await ask(op, 'track:set-on-air', { trackId: ev.trackId, programId: ev.programId });
   await ask(op, 'program:set-camera-pip', { programId: ev.programId, visible: true });
@@ -236,6 +235,18 @@ test('カメラ入力: 合成トラックでは、送る画質の既定が「108
     assert.ok([...chosen.document.querySelectorAll('select')].some((s) => s.value === 'dual'), '自分で選んだ画質のまま');
   } finally {
     chosen.close();
+  }
+});
+
+test('カメラ入力: 合成トラックでは、送出コーデックのプルダウンが出る（合成でなければ出さない）', async () => {
+  const page = await openPage(env, admin.client, '/t/demo/lt1/tr/main/camera', { html: 'camera.html', script: 'camera.js' });
+  try {
+    await until(() => page.$('#cam-codec-sel') && page.$('#cam-codec-sel').options.length > 0, { msg: 'プルダウン' });
+    assert.ok(!page.$('#cam-codec-wrap').classList.contains('hidden'), '合成トラックなのでプルダウンを出す');
+    assert.deepEqual([...page.$('#cam-codec-sel').options].map((o) => o.value),
+      ['auto', 'vp9:hw', 'av1:hw', 'h264:hw', 'vp9:sw', 'av1:sw', 'h264:sw']);
+  } finally {
+    page.close();
   }
 });
 

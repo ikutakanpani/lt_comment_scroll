@@ -111,8 +111,7 @@ test.before(async () => {
   t4 = await addMediaServer(env, { name: 'T4', wsUrl: 'wss://t4.example.test', apiKey: T4.apiKey, tenantId: tA });
   await env.su.query('UPDATE media_servers SET compose_key_hash = $2 WHERE id = $1', [t4, crypto.createHash('sha256').update(KEY).digest()]);
   await env.media.reload();
-  assert.equal((await admin.client.patch(`${E}/tracks/${ev.trackId}`, { defaultMediaServerId: t4, cameraPip: true, cameraCut: true })).status, 200);
-  assert.equal((await admin.client.patch(`${E}/programs/${ev.programId}`, { mediaServerId: t4 })).status, 200);
+  assert.equal((await admin.client.patch(`${E}/tracks/${ev.trackId}`, { defaultMediaServerId: t4, cameraPip: true, cameraCut: true })).status, 200); // 演目も一緒に移る（07 §4）
   p2 = (await admin.client.post(`${E}/programs`, { trackId: ev.trackId, title: '二番手' })).body.program.id;
   op = await socketOf(env, admin.client, sockets);
   await ask(op, 'track:set-on-air', { trackId: ev.trackId, programId: ev.programId });

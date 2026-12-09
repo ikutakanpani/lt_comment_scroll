@@ -114,7 +114,7 @@ test('大会の情報の変更・トラックの上限と削除の条件・並�
   assert.equal((await ta.client.delete(E('ev2b', `/tracks/${solo.trackId}`))).status, 409);
 });
 
-test('演目の移動（オンエア中は不可）・中継サーバの変更（配信中は PROGRAM_LIVE）・削除', async () => {
+test('演目の移動（オンエア中は不可）・中継サーバはトラックに付いていく（演目ごとには選べない。07 §4）・削除', async () => {
   const ev = await newEvent('ev3');
   const tr2 = (await ta.client.post(E('ev3', '/tracks'), { name: 'B' })).body.track.id;
   const p = (await ta.client.post(E('ev3', '/programs'), { trackId: ev.trackId, title: '動く演目' })).body.program;
@@ -126,18 +126,32 @@ test('演目の移動（オンエア中は不可）・中継サーバの変更�
   const blocked = await ta.client.patch(E('ev3', `/programs/${p.id}`), { trackId: ev.trackId });
   assert.equal(blocked.status, 409);
   assert.match(blocked.body.error.message, /オンエア中/);
-  // 中継サーバの変更: 許可されていないサーバは不可・配信中は不可
+  // 中継サーバ: 演目ごとには選べない（作るときも・変えるときも 400）。トラックの中継サーバを変えると、演目も一緒に移る
   const other = (await env.su.query(
     "INSERT INTO media_servers (name, ws_url, api_url, api_key, api_secret_enc) VALUES ('VM2', 'wss://b.example.test', 'https://b.example.test', 'k2', '\\x01') RETURNING id",
   )).rows[0].id;
-  assert.equal((await ta.client.patch(E('ev3', `/programs/${p.id}`), { mediaServerId: other })).status, 409);
+  const serverOf = async (id) => (await ta.client.get(E('ev3', '/manage'))).body.programs.find((x) => x.id === id).mediaServerId;
+  const no = await ta.client.patch(E('ev3', `/programs/${p.id}`), { mediaServerId: other });
+  assert.deepEqual([no.status, no.body.error.code, Object.keys(no.body.error.details)], [400, 'VALIDATION_ERROR', ['mediaServerId']]);
+  assert.equal((await ta.client.post(E('ev3', '/programs'), { trackId: tr2, title: '指定つき', mediaServerId: server })).status, 400);
+  // 許可されていないサーバは、トラックにも選べない
+  assert.equal((await ta.client.patch(E('ev3', `/tracks/${tr2}`), { defaultMediaServerId: other })).status, 409);
+  assert.equal(await serverOf(p.id), server);
   await env.su.query('INSERT INTO tenant_media_servers (tenant_id, media_server_id) VALUES ($1, $2)', [tA, other]);
+  // 配信中でも移る（断らない。前のサーバから発表者を外すところは test/media/live.test.js）
   liveIds.add(p.id);
-  const live = await ta.client.patch(E('ev3', `/programs/${p.id}`), { mediaServerId: other });
-  assert.equal(live.status, 409);
-  assert.equal(live.body.error.code, 'PROGRAM_LIVE');
+  const sw = await ta.client.patch(E('ev3', `/tracks/${tr2}`), { defaultMediaServerId: other });
   liveIds.delete(p.id);
-  assert.equal((await ta.client.patch(E('ev3', `/programs/${p.id}`), { mediaServerId: other })).body.program.mediaServerId, other);
+  assert.deepEqual([sw.status, sw.body.moved, sw.body.warnings], [200, 1, []]);
+  assert.equal(await serverOf(p.id), other);
+  // ほかのトラックへ移した演目は、移した先のトラックの中継サーバへ移る。作った演目は、トラックの中継サーバに載る
+  const q2 = (await ta.client.post(E('ev3', '/programs'), { trackId: tr2, title: 'もう 1 つ' })).body.program;
+  assert.equal(q2.mediaServerId, other);
+  const first = (await ta.client.get(E('ev3', '/manage'))).body.tracks.find((t) => t.id === ev.trackId);
+  const firstServer = first.defaultMediaServerId || server;
+  assert.equal((await ta.client.patch(E('ev3', `/programs/${q2.id}`), { trackId: ev.trackId })).body.program.mediaServerId, firstServer);
+  assert.equal((await ta.client.patch(E('ev3', `/programs/${q2.id}`), { trackId: tr2 })).body.program.mediaServerId, other);
+  assert.equal((await ta.client.delete(E('ev3', `/programs/${q2.id}`))).status, 200);
   assert.equal((await ta.client.patch(E('ev3', `/programs/${p.id}`), { status: 'closed', title: '受付終了' })).body.program.status, 'closed');
   // 別の大会のトラックへは移せない
   const ev4 = await newEvent('ev3b');
@@ -314,12 +328,14 @@ test('管理用の取得: 使える中継サーバ（同時配信の見込みと
   await env.su.query('UPDATE media_servers SET max_live_programs = 1 WHERE id = $1', [server]);
   await env.media.reload();
   try {
-    const p1 = await ta.client.post(E('ev7', '/programs'), { trackId: ev.trackId, title: 'A', mediaServerId: server });
+    // 自動の振り分けは別のサーバを選びうるので、どちらのトラックにも同じサーバを決めておく（演目はトラックの中継サーバに載る）
+    assert.equal((await ta.client.patch(E('ev7', `/tracks/${ev.trackId}`), { defaultMediaServerId: server })).status, 200);
+    const p1 = await ta.client.post(E('ev7', '/programs'), { trackId: ev.trackId, title: 'A' });
     assert.deepEqual(p1.body.warnings, []);
     const t2 = (await ta.client.post(E('ev7', '/tracks'), { name: 'B' })).body.track.id;
-    // 2 つ目のトラックにも同じサーバ（自動の振り分けは別のサーバを選びうるので、どちらも指定する）→ 同時に 2 件の見込み（目安 1）。
-    // 作成はでき、警告が付く
-    const p2 = await ta.client.post(E('ev7', '/programs'), { trackId: t2, title: 'B', mediaServerId: server });
+    assert.equal((await ta.client.patch(E('ev7', `/tracks/${t2}`), { defaultMediaServerId: server })).status, 200);
+    // 2 つ目のトラックにも同じサーバ → 同時に 2 件の見込み（目安 1）。作成はでき、警告が付く
+    const p2 = await ta.client.post(E('ev7', '/programs'), { trackId: t2, title: 'B' });
     assert.equal(p2.status, 201);
     assert.deepEqual(p2.body.warnings.map((w) => [w.code, w.mediaServerId, w.planned, w.max]), [['MEDIA_SERVER_BUSY', server, 2, 1]]);
     assert.match(p2.body.warnings[0].message, /同時に 2 件/);

@@ -85,8 +85,8 @@ after(async () => {
 
 // ---------- マイグレーション ----------
 
-test('マイグレーション: 0001〜0008 があり、2 回目は何もせず、--check は未適用なし', async () => {
-  assert.deepEqual(listMigrations().map((m) => m.version), [1, 2, 3, 4, 5, 6, 7, 8]);
+test('マイグレーション: 0001〜0009 があり、2 回目は何もせず、--check は未適用なし', async () => {
+  assert.deepEqual(listMigrations().map((m) => m.version), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
   assert.deepEqual((await migrate(db.ownerUrl)).applied, []);
   assert.deepEqual((await migrate(db.ownerUrl, { check: true })).pending, []);
 });
@@ -95,7 +95,59 @@ test('マイグレーション: 適用済みのファイルが変わった・知
   const list = listMigrations();
   assert.throws(() => plan(list, [{ version: 1, checksum: 'changed' }]), /内容が変わっています/);
   assert.throws(() => plan(list, [{ version: 99, checksum: 'x' }]), /知らない版/);
-  assert.deepEqual(plan(list, []).map((m) => m.version), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(plan(list, []).map((m) => m.version), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+});
+
+test('マイグレーション 0009: いまある演目を、トラックの中継サーバ（トラック → 大会 → テナントの既定）へそろえる（07 §4）', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { Client } = require('pg');
+  // 0008 までの DB を作る（0009 を除いた写しを当てる）
+  const src = path.join(__dirname, '../../src/db/migrations');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ltcs-mig-'));
+  for (const f of fs.readdirSync(src)) if (f.endsWith('.sql') && Number(f.slice(0, 4)) <= 8) fs.copyFileSync(path.join(src, f), path.join(dir, f));
+  const old = await createDatabase(cluster.superUrl);
+  assert.deepEqual((await migrate(old.ownerUrl, { dir })).applied, [1, 2, 3, 4, 5, 6, 7, 8]);
+  const su = new Client({ connectionString: old.superUrl });
+  await su.connect();
+  try {
+    const one = async (sql, params) => (await su.query(sql, params)).rows[0].id;
+    const server = (name) => one(
+      "INSERT INTO media_servers (name, ws_url, api_url, api_key, api_secret_enc) VALUES ($1, 'wss://' || $1 || '.example.test', 'https://' || $1 || '.example.test', 'key-' || $1, '\\x01') RETURNING id", [name]);
+    const [a, b] = [await server('a'), await server('b')];
+    // テナント 1: 既定は A、B も使える。テナント 2: 既定なし（A を使えるだけ）
+    const t1 = await one("INSERT INTO tenants (slug, name) VALUES ('one', 'One') RETURNING id");
+    const t2 = await one("INSERT INTO tenants (slug, name) VALUES ('two', 'Two') RETURNING id");
+    await su.query('INSERT INTO tenant_media_servers (tenant_id, media_server_id, is_default) VALUES ($1, $3, true), ($1, $4, false), ($2, $3, false), ($2, $4, false)', [t1, t2, a, b]);
+    const event = (t, slug, def, status = 'published') => one('INSERT INTO events (tenant_id, slug, title, status, default_media_server_id) VALUES ($1, $2, $2, $4, $3) RETURNING id', [t, slug, def, status]);
+    const track = (t, e, slug, def) => one('INSERT INTO tracks (tenant_id, event_id, slug, name, default_media_server_id) VALUES ($1, $2, $3, $3, $4) RETURNING id', [t, e, slug, def]);
+    const prog = (t, e, tr, title, srv) => one('INSERT INTO programs (tenant_id, event_id, track_id, title, media_server_id) VALUES ($1, $2, $3, $4, $5) RETURNING id', [t, e, tr, title, srv]);
+    const e1 = await event(t1, 'e1', null); //             大会の既定なし → テナントの既定（A）
+    const e2 = await event(t1, 'e2', b, 'archived'); //    終わった大会。大会の既定は B
+    const e3 = await event(t2, 'e3', null); //             テナントの既定も無い
+    const trFollow = await track(t1, e1, 'follow', null); // → A
+    const trOwn = await track(t1, e1, 'own', b); //          → B
+    const trEvent = await track(t1, e2, 'main', null); //    → B（大会の既定）
+    const trNone = await track(t2, e3, 'main', null); //     → 決まらない
+    await prog(t1, e1, trFollow, 'そろっている', a);
+    await prog(t1, e1, trFollow, '演目ごとに B へ変えていた', b);
+    await prog(t1, e1, trOwn, 'トラックだけ B に変えて残っていた', a);
+    await prog(t1, e2, trEvent, '終わった大会の演目', a);
+    await prog(t2, e3, trNone, '決まらないトラックの演目', b);
+    assert.deepEqual((await migrate(old.ownerUrl)).applied, [9]);
+    const rows = (await su.query('SELECT p.title, m.name FROM programs p JOIN media_servers m ON m.id = p.media_server_id ORDER BY p.title')).rows;
+    assert.deepEqual(Object.fromEntries(rows.map((r) => [r.title, r.name])), {
+      'そろっている': 'a',
+      '演目ごとに B へ変えていた': 'a',
+      'トラックだけ B に変えて残っていた': 'b',
+      '終わった大会の演目': 'b',
+      '決まらないトラックの演目': 'b', // トラックの中継サーバが決まらなければ、そのまま
+    });
+  } finally {
+    await su.end();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 // ---------- テナント分離（RLS）と権限 ----------

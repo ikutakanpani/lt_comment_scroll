@@ -262,6 +262,38 @@ test('会場モニター: カメラ割込み中の演者映像が途切れたら
   }
 });
 
+test('会場モニター: カメラ割込み中にカメラ入力で「停止」を押した（14 §7.1）ときは、演者映像の最後の絵を残さず、演目の映像に戻す（割込みは入ったまま）', async () => {
+  const cam = `lt-cam-${ev.trackId}`;
+  const cut = (on) => ask(op, 'track:set-camera-cut', { trackId: ev.trackId, on });
+  const page = await openPage(env, member.client, '/t/demo/lt1/tr/main/live', { html: 'live.html', script: 'live.js' });
+  try {
+    await playing(page, ev.programId, 'p1');
+    assert.ok(!(await cut(true)).error);
+    await until(() => !!lastTo(cam), { msg: '演者映像の部屋へ接続' });
+    await postWebhook(env, published(cam, cam, 'TR_cs1'));
+    lastTo(cam).room.emit('trackSubscribed', frames('cam'));
+    await until(() => shownSrc(page) === 'cam', { msg: '割込み（演者映像）' });
+    // 「停止」: ウィンドウが切る前に知らせる → 中継サーバから外れる（映像が外れる・配信中でなくなる）
+    assert.equal((await admin.client.post('/api/livekit/camera-stopped', { trackId: ev.trackId })).status, 200);
+    await sleep(200);
+    const n = connects().length;
+    lastTo(cam).room.emit('trackUnsubscribed', gone);
+    await postWebhook(env, unpublished(cam, cam, 'TR_cs1'));
+    assert.equal(stillSrc(page), null, '演者映像の最後の絵は残さない');
+    await playing(page, ev.programId, 'p1b', n);
+    assert.deepEqual([stillSrc(page), waitText(page)], [null, null]);
+    // また送り始めた（印は消える）: 演者映像へ
+    await postWebhook(env, published(cam, cam, 'TR_cs2'));
+    await until(() => connects().slice(n).some((c) => roomOf(c) === cam), { msg: '演者映像の部屋へつなぎ直す' });
+    lastTo(cam).room.emit('trackSubscribed', frames('cam2'));
+    await until(() => shownSrc(page) === 'cam2', { ms: 6000, msg: '演者映像が戻る' });
+  } finally {
+    page.close();
+    await postWebhook(env, unpublished(cam, cam, 'TR_cs2'));
+    await cut(false);
+  }
+});
+
 test('会場モニター: サーバ合成の完成映像が止まって端末合成へ戻るときも、演目の映像が届くまで最後の絵を残す', async () => {
   // 合成プログラムが応答していて、完成映像が出ている
   const loop = { on: true };
@@ -340,6 +372,33 @@ test('トラックの視聴ページ: 会場モニターと同じ（途切れた
     await until(() => stillSrc(page) === null && wait() === '配信開始をお待ちください', { ms: 3000, msg: '演目を替えたら待機の表示' });
   } finally {
     page.close();
+  }
+});
+
+test('トラックの視聴ページ: カメラ割込み中にカメラ入力で「停止」を押したら、会場モニターと同じく演目の映像に戻す（14 §7.1）', async () => {
+  const cam = `lt-cam-${ev.trackId}`;
+  const cut = (on) => ask(op, 'track:set-camera-cut', { trackId: ev.trackId, on });
+  const page = await openPage(env, member.client, '/t/demo/lt1/tr/main', { html: 'watch.html', script: 'watch.js' });
+  try {
+    await playing(page, ev.programId, 'p1');
+    assert.ok(!(await cut(true)).error);
+    await until(() => !!lastTo(cam), { msg: '演者映像の部屋へ接続' });
+    await postWebhook(env, published(cam, cam, 'TR_cw1'));
+    lastTo(cam).room.emit('trackSubscribed', frames('cam'));
+    await until(() => shownSrc(page) === 'cam', { msg: '割込み（演者映像）' });
+    assert.equal((await admin.client.post('/api/livekit/camera-stopped', { trackId: ev.trackId })).status, 200);
+    await sleep(200);
+    const n = connects().length;
+    lastTo(cam).room.emit('trackUnsubscribed', gone);
+    await postWebhook(env, unpublished(cam, cam, 'TR_cw1'));
+    assert.equal(stillSrc(page), null, '演者映像の最後の絵は残さない');
+    await playing(page, ev.programId, 'p1b', n);
+    assert.deepEqual([stillSrc(page), waitText(page, '#w-wait')], [null, null]);
+  } finally {
+    page.close();
+    await postWebhook(env, published(cam, cam, 'TR_cw2')); // 印を消す（後の試験のため）
+    await postWebhook(env, unpublished(cam, cam, 'TR_cw2'));
+    await cut(false);
   }
 });
 

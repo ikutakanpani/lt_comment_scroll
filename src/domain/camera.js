@@ -46,6 +46,12 @@ function cameraLive(t, live) {
   return typeof live.cameraStatus === 'function' ? !!live.cameraStatus(t.id).live : false;
 }
 
+/** ブラウザのカメラを、カメラ入力のウィンドウで自分で止めたか（media/index.js の印） */
+function cameraStopped(t, live) {
+  if (!live || t.camera_source_kind !== 'browser' || typeof live.cameraStatus !== 'function') return false;
+  return !!live.cameraStatus(t.id).stopped;
+}
+
 /**
  * 画面へ送る演者映像の状態（track:join の応答・camera:update）。どちらも「使わない」なら enabled: false（画面は何も出さない）。
  * @param {object} t cameraRow の行
@@ -60,6 +66,8 @@ function cameraView(t, live) {
     cutEnabled,
     source: { kind: t.camera_source_kind, deviceId: t.camera_device_id },
     live: cameraLive(t, live),
+    // カメラ入力を自分で止めた（2026-12-08。14 §7.1）: 割込み中でも最後の絵を残さず、演目の映像に戻す。ブラウザのカメラだけ
+    stopped: cameraStopped(t, live),
     pip: { x: t.camera_pip_x, y: t.camera_pip_y, w: t.camera_pip_w },
     crop: { x: t.camera_crop_x, y: t.camera_crop_y, w: t.camera_crop_w, h: t.camera_crop_h },
     cut: cutEnabled && !!t.camera_cut,

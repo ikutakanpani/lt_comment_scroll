@@ -297,7 +297,7 @@ function createRealtime(deps) {
       });
     }
     // 演者映像（14 §10.3）: ブラウザのカメラはそのトラックへ、NanoKVM はそれを演者映像に選んでいるトラックへ
-    if (s && s.cameraTrackId) ctx.notify.cameraLive(s.cameraTrackId, s.live);
+    if (s && s.cameraTrackId) ctx.notify.cameraLive(s.cameraTrackId, s.live, !!s.stopped);
     if (s && s.deviceCode) {
       resolve.tracksUsingCameraDevice(s.deviceCode)
         .then((ids) => { for (const id of ids) ctx.notify.cameraLive(id, s.live); })

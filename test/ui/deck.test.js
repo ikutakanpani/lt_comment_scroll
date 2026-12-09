@@ -13,6 +13,7 @@ const { SoftAuthenticator } = require('../helpers/webauthn');
 const { seedTenant, seedEvent, newUser } = require('../helpers/flows');
 const { socketOf, ask } = require('../helpers/socket');
 const { until } = require('../helpers/ui'); // 画面の JS を ES モジュールとして読む設定も入る
+const { postWebhook, published, unpublished } = require('../helpers/media');
 
 const authnFactory = () => new SoftAuthenticator();
 const sockets = [];
@@ -112,6 +113,14 @@ test('Stream Deck: 盤面・演目の切替・PIP・入力ソース・参加 QR�
     await until(async () => (await program(ev.programId)).source_device_id === kvm, { msg: '入力ソース' });
     assert.equal(surface.keys[18].label, 'KVM');
     assert.equal(surface.keys[18].sub, 'KVM 一号');
+    // 「投影中」は実効ソース（NanoKVM ならその機器）の配信で決まる（08 §15。2026-12-08 まで、演目の画面共有だけを見ていた）
+    assert.equal(surface.strip.state, '□ 投影停止');
+    await postWebhook(env, published('lt-dev-kvm-1', 'lt-dev-kvm-1', 'TR_kvm1'));
+    await c.refreshDevices(); // 会場コントロールが 5 秒ごとに取り直した機器の一覧を渡す（setDevices）のと同じ
+    await until(() => surface.strip.state === '● 投影中' && surface.keys[0].sub === '● LIVE', { msg: 'NanoKVM が配信中なら投影中' });
+    await postWebhook(env, unpublished('lt-dev-kvm-1', 'lt-dev-kvm-1', 'TR_kvm1'));
+    await c.refreshDevices();
+    await until(() => surface.strip.state === '□ 投影停止', { msg: 'NanoKVM が止まったら投影停止' });
 
     // 行3: 参加 QR
     surface.input({ type: 'keyDown', index: 33 });

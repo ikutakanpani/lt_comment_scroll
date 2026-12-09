@@ -10,7 +10,7 @@ const { SoftAuthenticator } = require('../helpers/webauthn');
 const { seedTenant, seedEvent, newUser } = require('../helpers/flows');
 const { socketOf, ask } = require('../helpers/socket');
 const { openPage, until, click } = require('../helpers/ui');
-const { verify, addMediaServer, postWebhook, published } = require('../helpers/media');
+const { verify, addMediaServer, postWebhook, published, unpublished } = require('../helpers/media');
 
 const authnFactory = () => new SoftAuthenticator();
 const sockets = [];
@@ -174,8 +174,9 @@ test('トラック視聴: 中継サーバを付け替えた演目は、配信が
   try {
     await until(() => page.text('#w-title') === '一番目' && globalThis.__livekit.connects.length === 1, { msg: 'VM1 へ接続' });
     assert.equal(globalThis.__livekit.connects[0].url, 'wss://webrtc.example.test');
-    // 配信していない間に VM3 へ付け替える（画面には中継サーバを出さないので、この時点ではつなぎ直さない）
-    assert.equal((await admin.client.patch(`/api/t/demo/e/lt1/programs/${ev.programId}`, { mediaServerId: vm3 })).status, 200);
+    // 配信していない間に、トラックの中継サーバを VM3 へ付け替える（演目も一緒に移る。07 §4。画面には中継サーバを出さないので、
+    // この時点ではつなぎ直さない）
+    assert.ok((await admin.client.patch(`/api/t/demo/e/lt1/tracks/${ev.trackId}`, { defaultMediaServerId: vm3 })).body.moved >= 1);
     await new Promise((r) => setTimeout(r, 150));
     assert.equal(globalThis.__livekit.connects.length, 1);
     // 発表者が VM3 で配信を始める → live:status → 視聴のトークンを取り直して VM3 へ
@@ -185,6 +186,9 @@ test('トラック視聴: 中継サーバを付け替えた演目は、配信が
     assert.deepEqual([last.url, verify(last.token, SECRET3).video.room], ['wss://vm3.example.test', `lt-${ev.programId}`]);
   } finally {
     page.close();
+    // 後の試験のために戻す（トラックはテナントの既定＝VM1 に従う。演目も一緒に戻る）
+    await postWebhook(env, unpublished(`lt-${ev.programId}`, `lt-present-${ev.programId}`, 'TR_W'), { apiKey: 'key-vm3', secret: SECRET3 });
+    await admin.client.patch(`/api/t/demo/e/lt1/tracks/${ev.trackId}`, { defaultMediaServerId: null });
   }
 });
 

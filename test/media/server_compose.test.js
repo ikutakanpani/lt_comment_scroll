@@ -95,6 +95,10 @@ test('合成キーの発行と削除はサーバ管理者だけ。キーは 1 �
 });
 
 test('合成トラック（設定なしで自動）: トラックの中継サーバが合成サーバなら合成トラック。演目が別のサーバに残っていれば、理由を出して端末合成', async () => {
+  // 演目はトラックの中継サーバに付いていく（07 §4）ので、いまは画面・API からこの状態は作れない。
+  // 食い違った行が残っていたときの守り（理由を出して端末合成）を、行を直接書いて確かめる
+  assert.equal((await env.su.query('SELECT media_server_id FROM programs WHERE id = $1', [ev.programId])).rows[0].media_server_id, t4, 'トラックと一緒に移っている');
+  await env.su.query('UPDATE programs SET media_server_id = $2 WHERE id = $1', [ev.programId, env.mediaServerId]);
   const t = await joinTrack(op);
   assert.equal(t.compose.server, true);
   assert.equal(t.compose.active, false);
@@ -113,8 +117,9 @@ test('合成トラック（設定なしで自動）: トラックの中継サー
   assert.equal(code(await ask(viewer, 'track:compose-status', { trackId: ev.trackId })), 'FORBIDDEN');
 });
 
-test('仕事: 演目を合成サーバへ載せると、合成プログラムへ仕事が渡る（画面の状態・受信だけのトークン・送信だけのトークン）', async () => {
-  assert.equal((await admin.client.patch(`${E}/programs/${ev.programId}`, { mediaServerId: t4 })).status, 200);
+test('仕事: 演目が合成サーバに載っていれば、合成プログラムへ仕事が渡る（画面の状態・受信だけのトークン・送信だけのトークン）', async () => {
+  // トラックの中継サーバを保存し直すと、食い違っていた演目もそろう（07 §4）
+  assert.equal((await setTrackServer(t4)).body.moved, 1);
   assert.deepEqual((await admin.client.get(`${E}/manage`)).body.tracks[0].compose.blockers, []);
   const r = await jobs();
   assert.equal(r.status, 200);
@@ -159,7 +164,7 @@ test('応答を待たせる問い合わせ: 版が同じ間は待ち、画面の
   assert.deepEqual([j.inputs.camera.url, j.inputs.camera.room], ['wss://t4.example.test', `lt-cam-${ev.trackId}`]);
   assert.deepEqual(j.scene.camera, {
     pipEnabled: true, cutEnabled: true, cut: false, source: { kind: 'browser', deviceId: null },
-    pip: { x: 5, y: 70, w: 25 }, crop: { x: 0, y: 0, w: 100, h: 100 },
+    pip: { x: 5, y: 70, w: 25 }, crop: { x: 0, y: 0, w: 100, h: 100 }, stopped: false,
   });
   // 演者 PIP の表示・位置・カメラ割込み
   const next = async (fn) => {
@@ -221,11 +226,11 @@ test('サーバ合成の入り切り: 合成プログラムが応答していて
   await postWebhook(env, unpublished(outRoom(), composeId(), 'TR_out2'), T4);
 });
 
-test('禁止する設定（合成トラック）: 演目を別の中継サーバへ・ホームが別のサーバの NanoKVM を入力ソース／演者映像に・使われている NanoKVM のホームの変更', async () => {
-  // 演目の中継サーバを VM1 へ戻す → 断る
+test('禁止する設定（合成トラック）: 演目ごとの中継サーバは選べない・ホームが別のサーバの NanoKVM を入力ソース／演者映像に・使われている NanoKVM のホームの変更', async () => {
+  // 演目の中継サーバは、演目ごとには選べない（いつもトラックの中継サーバ。07 §4）
   const r = await admin.client.patch(`${E}/programs/${ev.programId}`, { mediaServerId: env.mediaServerId });
-  assert.equal(r.status, 409);
-  assert.match(r.body.error.message, /サーバ合成のトラックの演目は、トラックの中継サーバ（T4）に載せます/);
+  assert.equal(r.status, 400);
+  assert.match(r.body.error.details.mediaServerId, /演目ごとには選べません/);
   assert.equal((await env.su.query('SELECT media_server_id FROM programs WHERE id = $1', [ev.programId])).rows[0].media_server_id, t4, '断ったら変わっていない');
   // NanoKVM 2 台（ホームが VM1 と T4）。大会に括り付ける
   const create = async (body) => (await admin.client.post(A, body)).body.device;
@@ -296,43 +301,36 @@ test('合成サーバが停止（トークンを出さない状態）なら、�
   assert.equal((await jobs()).status, 200);
 });
 
-test('トラックの中継サーバを変えるとき、いまある演目もまとめて移せる（配信中の演目は残す）。移せば、設定なしでサーバ合成の仕事になる', async () => {
-  // 別のトラックを作る（VM1 のまま）。演目 2 つ（片方は配信中）
+test('トラックの中継サーバを変えると、いまある演目も必ず一緒に移る（07 §4）。設定なしでサーバ合成の仕事になる', async () => {
+  // 別のトラックを作る（VM1）。演目 2 つ（配信中の演目も移り、前のサーバから発表者を外すところは test/media/live.test.js）
   const tr = (await admin.client.post(`${E}/tracks`, { name: 'サブ', slug: 'sub' })).body.track;
   assert.equal((await admin.client.patch(`${E}/tracks/${tr.id}`, { defaultMediaServerId: env.mediaServerId })).status, 200);
   const mk = async (title) => (await admin.client.post(`${E}/programs`, { trackId: tr.id, title })).body.program;
   const a = await mk('一番手');
   const b = await mk('二番手');
   assert.deepEqual([a.mediaServerId, b.mediaServerId], [env.mediaServerId, env.mediaServerId]);
-  await postWebhook(env, published(`lt-${b.id}`, `lt-present-${b.id}`, 'TR_b'));
-  // 中継サーバだけ変える（movePrograms なし）: 演目は前のサーバのまま → 合成トラックだが、条件を満たしていない
-  let r = await admin.client.patch(`${E}/tracks/${tr.id}`, { defaultMediaServerId: t4 });
-  assert.equal(r.status, 200);
-  assert.equal(r.body.moved, undefined);
-  let setup = (await admin.client.get(`${E}/manage`)).body.tracks.find((t) => t.id === tr.id).compose;
-  assert.deepEqual(setup.blockers, ['演目「一番手」が別の中継サーバ', '演目「二番手」が別の中継サーバ']);
-  // 戻してから、こんどは演目も一緒に移す
-  assert.equal((await admin.client.patch(`${E}/tracks/${tr.id}`, { defaultMediaServerId: env.mediaServerId })).status, 200);
+  // 中継サーバを合成サーバへ変える: 聞かずに、演目も一緒に移る（前の版の movePrograms は要らない。付いていても同じ）
   const upd = waitFor(op, 'program:update', { filter: (p) => p.id === a.id });
   await ask(op, 'event:join', { eventId: ev.eventId });
-  r = await admin.client.patch(`${E}/tracks/${tr.id}`, { defaultMediaServerId: t4, movePrograms: true });
+  let r = await admin.client.patch(`${E}/tracks/${tr.id}`, { defaultMediaServerId: t4 });
   assert.equal(r.status, 200);
-  assert.deepEqual([r.body.moved, r.body.kept], [1, ['二番手']], '配信中の演目は残す');
-  assert.equal((await upd).mediaServerId ?? t4, t4);
+  assert.deepEqual([r.body.moved, r.body.cut, 'kept' in r.body], [2, [], false]);
+  assert.equal((await upd).id, a.id);
   const rows = (await env.su.query('SELECT title, media_server_id FROM programs WHERE track_id = $1 ORDER BY sort_order', [tr.id])).rows;
-  assert.deepEqual(rows.map((x) => [x.title, x.media_server_id === t4]), [['一番手', true], ['二番手', false]]);
-  setup = (await admin.client.get(`${E}/manage`)).body.tracks.find((t) => t.id === tr.id).compose;
-  assert.deepEqual(setup.blockers, ['演目「二番手」が別の中継サーバ']);
+  assert.deepEqual(rows.map((x) => [x.title, x.media_server_id === t4]), [['一番手', true], ['二番手', true]]);
+  const setup = (await admin.client.get(`${E}/manage`)).body.tracks.find((t) => t.id === tr.id).compose;
+  assert.deepEqual(setup.blockers, [], '演目が別の中継サーバに残ることは無い');
   assert.ok((await auditActions(env)).some((x) => x.action === 'track.move_programs'));
   // 移した演目をオンエアにすると、設定なしで仕事になる
   await ask(op, 'track:set-on-air', { trackId: tr.id, programId: a.id });
   const j = (await jobs()).body.jobs.find((x) => x.trackId === tr.id);
   assert.ok(j);
   assert.equal(j.inputs.program.room, `lt-${a.id}`);
-  // 配信が止まった演目は、あとから移せる
-  await postWebhook(env, unpublished(`lt-${b.id}`, `lt-present-${b.id}`, 'TR_b'));
+  // 中継サーバのほかの設定だけを変えたときは、応答に moved を付けない。前の版の画面が movePrograms を付けてきても同じに動く
+  assert.equal('moved' in (await admin.client.patch(`${E}/tracks/${tr.id}`, { name: 'サブ 2' })).body, false);
   r = await admin.client.patch(`${E}/tracks/${tr.id}`, { defaultMediaServerId: t4, movePrograms: true });
-  assert.deepEqual([r.body.moved, r.body.kept], [1, []]);
+  assert.deepEqual([r.status, r.body.moved], [200, 0]);
   // 一般のメンバーは変えられない
-  assert.equal((await member.client.patch(`${E}/tracks/${tr.id}`, { defaultMediaServerId: env.mediaServerId, movePrograms: true })).status, 403);
+  assert.equal((await member.client.patch(`${E}/tracks/${tr.id}`, { defaultMediaServerId: env.mediaServerId })).status, 403);
+  assert.equal(b.trackId, tr.id);
 });

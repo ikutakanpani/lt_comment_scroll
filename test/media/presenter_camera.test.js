@@ -285,13 +285,41 @@ test('配信中の判定: ブラウザのカメラの部屋（lt-cam-）の映�
   const tid = ev.trackId;
   const live = waitFor(viewer, 'camera:live', { filter: (c) => c.trackId === tid && c.live });
   assert.equal(await postWebhook(env, published(camRoom(), camRoom(), 'TR_c1')), 200);
-  assert.deepEqual(await live, { trackId: tid, live: true });
+  assert.deepEqual(await live, { trackId: tid, live: true, stopped: false });
   assert.equal((await joinTrack(viewer)).camera.live, true);
   const d = await member.client.get(E);
   assert.deepEqual(d.body.programs.map((p) => p.live), [false, false]);
   const stop = waitFor(viewer, 'camera:live', { filter: (c) => c.trackId === tid && !c.live });
   assert.equal(await postWebhook(env, unpublished(camRoom(), camRoom(), 'TR_c1')), 200);
-  assert.deepEqual(await stop, { trackId: tid, live: false });
+  assert.deepEqual(await stop, { trackId: tid, live: false, stopped: false });
+});
+
+test('カメラ入力で「停止」を押した印（14 §7.1）: 切る前に知らせると camera:live に stopped。次に送り始めたら消える。会場コントロールを開ける人だけ', async () => {
+  const tid = ev.trackId;
+  const on = waitFor(viewer, 'camera:live', { filter: (c) => c.trackId === tid && c.live && !c.stopped });
+  assert.equal(await postWebhook(env, published(camRoom(), camRoom(), 'TR_s1')), 200);
+  await on;
+  // 権限: 送出のトークンと同じ（会場コントロールを開ける人だけ）
+  assert.equal((await member.client.post('/api/livekit/camera-stopped', { trackId: tid })).status, 403);
+  assert.equal((await presenter.client.post('/api/livekit/camera-stopped', { trackId: tid })).status, 403);
+  assert.equal(env.media.live.cameraStatus(tid).stopped, false);
+  // 「停止」: まだ映像は流れている（切る前）。印だけ付いて知らせが届く
+  const marked = waitFor(viewer, 'camera:live', { filter: (c) => c.trackId === tid && c.stopped });
+  assert.deepEqual((await admin.client.post('/api/livekit/camera-stopped', { trackId: tid })).body, { ok: true });
+  assert.deepEqual(await marked, { trackId: tid, live: true, stopped: true });
+  assert.equal((await joinTrack(viewer)).camera.stopped, true, '入り直した画面にも（track:join の camera）');
+  // 切れた: 印は残ったまま（画面は最後の絵を残さない）
+  const off = waitFor(viewer, 'camera:live', { filter: (c) => c.trackId === tid && !c.live });
+  assert.equal(await postWebhook(env, unpublished(camRoom(), camRoom(), 'TR_s1')), 200);
+  assert.deepEqual(await off, { trackId: tid, live: false, stopped: true });
+  // 次に送り始めた: 印を消す
+  const again = waitFor(viewer, 'camera:live', { filter: (c) => c.trackId === tid && c.live });
+  assert.equal(await postWebhook(env, published(camRoom(), camRoom(), 'TR_s2')), 200);
+  assert.deepEqual(await again, { trackId: tid, live: true, stopped: false });
+  assert.equal(env.media.live.cameraStatus(tid).stopped, false);
+  const end = waitFor(viewer, 'camera:live', { filter: (c) => c.trackId === tid && !c.live });
+  await postWebhook(env, unpublished(camRoom(), camRoom(), 'TR_s2'));
+  await end;
 });
 
 test('一括プレビュー: 演者映像のタイルと変換のジョブ。演者映像に選んだ NanoKVM は NanoKVM のタイルに並べない', async () => {

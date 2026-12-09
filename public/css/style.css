@@ -1139,6 +1139,10 @@ button.linkish { background: none; border: 0; padding: 0; font: inherit; color: 
 /* 開始/停止ボタンとモード切替トグルは横並びでまとめる（端に広がらないよう幅は内容ぶん）*/
 .present-bar .switch { flex: 0 0 auto; }
 .present-bar .muted { flex-basis: 100%; }   /* ステータス文は次の行にまわす */
+/* 送出コーデックの選択（サーバ合成のトラックのときだけ）。ラベルとプルダウンを横並びにする */
+.present-bar .field.inline { flex: 0 0 auto; flex-direction: row; align-items: center; gap: 6px; }
+.present-bar .field.inline > span { font-size: 13px; color: var(--text-dim); white-space: nowrap; }
+.present-bar .field.inline select { min-width: 140px; }
 
 /* 演者映像のカメラ入力（小さい別のウィンドウ。14 §5.1）: 上に題名と状態、確認の映像、下にカメラ・画質・開始 */
 .cam-head { padding: 8px 12px; gap: 8px; }

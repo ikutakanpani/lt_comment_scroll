@@ -328,8 +328,19 @@ test('中継サーバ: 登録（秘密は表示・平文保存しない）・一
     assert.equal((await cli(['media-server', 'allow', 'LK2', '--tenant', 'demo'])).code, 0);
     let tms = (await env.su.query("SELECT m.name, tm.is_default FROM tenant_media_servers tm JOIN media_servers m ON m.id = tm.media_server_id JOIN tenants t ON t.id = tm.tenant_id WHERE t.slug = 'demo' ORDER BY m.name")).rows;
     assert.deepEqual(tms, [{ name: 'LK1', is_default: true }, { name: 'LK2', is_default: false }]);
-    assert.equal((await cli(['media-server', 'allow', 'LK2', '--tenant', 'demo', '--default'])).code, 0);
-    tms = (await env.su.query("SELECT m.name, tm.is_default FROM tenant_media_servers tm JOIN media_servers m ON m.id = tm.media_server_id JOIN tenants t ON t.id = tm.tenant_id WHERE t.slug = 'demo' ORDER BY m.name")).rows;
+    // 既定を変えると、テナントの既定に従っているトラックの演目も一緒に移る（07 §4）
+    const idOf = async (sql, params) => (await env.su.query(sql, params)).rows[0].id;
+    const demo = await idOf("SELECT id FROM tenants WHERE slug = 'demo'");
+    const lk1 = await idOf("SELECT id FROM media_servers WHERE name = 'LK1'");
+    const evId = await idOf("INSERT INTO events (tenant_id, slug, title) VALUES ($1, 'cli-move', '既定に従う大会') RETURNING id", [demo]);
+    const trId = await idOf("INSERT INTO tracks (tenant_id, event_id, slug, name) VALUES ($1, $2, 'main', 'メイン') RETURNING id", [demo, evId]);
+    const prId = await idOf("INSERT INTO programs (tenant_id, event_id, track_id, title, media_server_id) VALUES ($1, $2, $3, '演目', $4) RETURNING id", [demo, evId, trId, lk1]);
+    const def = await cli(['media-server', 'allow', 'LK2', '--tenant', 'demo', '--default']);
+    assert.equal(def.code, 0);
+    assert.match(def.out, /演目 1 件を LK2 へ移しました/);
+    assert.equal((await env.su.query('SELECT m.name FROM programs p JOIN media_servers m ON m.id = p.media_server_id WHERE p.id = $1', [prId])).rows[0].name, 'LK2');
+    await env.su.query('DELETE FROM events WHERE id = $1', [evId]);
+    tms =(await env.su.query("SELECT m.name, tm.is_default FROM tenant_media_servers tm JOIN media_servers m ON m.id = tm.media_server_id JOIN tenants t ON t.id = tm.tenant_id WHERE t.slug = 'demo' ORDER BY m.name")).rows;
     assert.deepEqual(tms, [{ name: 'LK1', is_default: false }, { name: 'LK2', is_default: true }]);
 
     const list = await cli(['media-server', 'list']);

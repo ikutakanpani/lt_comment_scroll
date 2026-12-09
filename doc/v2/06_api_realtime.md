@@ -1,7 +1,7 @@
 # v2 API とリアルタイム（契約）
 
 - status: approved
-- updated: 2026-12-06（第 13 版: 演者映像（演者 PIP・カメラ割込み）の API と Socket を足した（§2.6・§4.3〜§4.5。中身は [14](14_presenter_camera.md) §10・§12）。第 12 版（2026-12-04）: ゲスト参加リンクの入口の組み合わせ（§2.1・§2.2・§2.4）、投稿者の ID とモデレーション用の投稿者の情報（§2.10）。第 11 版（2026-12-01）: セキュリティの点検（[../03_security/security_audit.md](../03_security/security_audit.md) §13.1.4）で直したことを反映 — エラーコード（§1）、本人確認と回復リンク（§2.1）、デバイスのキーの再発行・無効化・削除（§2.4）、PIP の画像の上限と送出元の状態（§2.5・§2.7・§4.4・§4.5）、投稿者の鍵は大会ごと（§2.5・§2.10・§4.5）、Socket の回数の制限と切断の理由（§2.10・§4.1・§4.3）。第 10 版（同日）: 点検の結果に合わせて、エラーコードの表（§1）・経路の表（§2）・知らせの宛先（§4.4・§4.5）を今の実装と後の決定にそろえた。第 9 版（2026-11-30）: W9 の管理画面のために足した応答（§2.12）を反映）
+- updated: 2026-12-08（第 16 版: `POST /api/livekit/camera-stopped` と `camera:live` の `stopped`（14 §7.1））。第 15 版（同日）: `POST /api/livekit/camera-diag`（カメラ入力の送出の状態。14 §5.1.1）を足した）。第 14 版（同日）: `publish-token` の応答に `composed` を足した（§2.6。送出コーデックの選択。09 §2.10）。同じ日に足した `POST /api/livekit/publish-info`（合成かどうかだけ）は、開いたときに取る `publish-token` と判定が重なるので、点検で外した）。2026-12-06（第 13 版: 演者映像（演者 PIP・カメラ割込み）の API と Socket を足した（§2.6・§4.3〜§4.5。中身は [14](14_presenter_camera.md) §10・§12）。第 12 版（2026-12-04）: ゲスト参加リンクの入口の組み合わせ（§2.1・§2.2・§2.4）、投稿者の ID とモデレーション用の投稿者の情報（§2.10）。第 11 版（2026-12-01）: セキュリティの点検（[../03_security/security_audit.md](../03_security/security_audit.md) §13.1.4）で直したことを反映 — エラーコード（§1）、本人確認と回復リンク（§2.1）、デバイスのキーの再発行・無効化・削除（§2.4）、PIP の画像の上限と送出元の状態（§2.5・§2.7・§4.4・§4.5）、投稿者の鍵は大会ごと（§2.5・§2.10・§4.5）、Socket の回数の制限と切断の理由（§2.10・§4.1・§4.3）。第 10 版（同日）: 点検の結果に合わせて、エラーコードの表（§1）・経路の表（§2）・知らせの宛先（§4.4・§4.5）を今の実装と後の決定にそろえた。第 9 版（2026-11-30）: W9 の管理画面のために足した応答（§2.12）を反映）
 - related: [04_roles_permissions.md](04_roles_permissions.md)（権限 ID）、[03_accounts_auth.md](03_accounts_auth.md)、[07_media_servers.md](07_media_servers.md)、[08_devices.md](08_devices.md)
 
 ## 1. 共通
@@ -32,7 +32,7 @@
 | `OVERLAY_STORAGE_FULL` | 507 | 保持する PIP の画像の合計の上限（`OVERLAY_TOTAL_MAX_BYTES`。既定 64 MiB。全テナントの合計）を超える（`POST /api/overlay/push`。2026-12-01。[08](08_devices.md) §9） |
 | `OVERLAY_RETRY` | 503 | PIP の画像の受け取りが 5 分を越えて続き、その間の取り消し（無効化・再発行・削除）を確かめられない（`POST /api/overlay/push`。送り直せば通る。ふつうは起きない。2026-12-01。[08](08_devices.md) §9） |
 | `CONFLICT` | 409 | 重複（slug など）・状態の競合 |
-| `PROGRAM_LIVE` | 409 | 配信中のため変更できない（中継サーバの変更など） |
+| `PROGRAM_LIVE` | 409 | （2026-12-09 から使っていない。前は、配信中の演目の中継サーバの変更を断った。[07](07_media_servers.md) §4） |
 | `PROGRAM_CLOSED` | 403 | 受付を終了した演目には投稿できない（§2.10） |
 | `COMMENT_HIDDEN` | 409 | 非表示になったコメントは本人も編集できない（§2.10） |
 | `VIDEO_CLOSED` | 403 | 一般参加者への映像の公開が OFF（視聴のトークン。[07](07_media_servers.md) §17） |
@@ -128,9 +128,9 @@
 | メソッド・パス | 権限 | 内容 | 段階 |
 |---|---|---|---|
 | `GET`・`PATCH /api/t/{tenant}/e/{event}/manage` | `event.manage` | 大会の情報・設定（応答の中身は §2.9・§2.12） | 1 |
-| `POST`・`PATCH`・`DELETE /api/t/{tenant}/e/{event}/tracks[/{id}]`・`PUT …/tracks/order` | `event.manage` | トラック（PATCH の `viewerVideo`: true・false・null（大会に従う）で一般参加者への映像の公開の上書き。PATCH の応答の `track` に、上書きの値 `viewerVideoSetting`（無ければ null）と実効の値 `viewerVideo` を入れる。[07](07_media_servers.md) §17。PATCH で `defaultMediaServerId` と一緒に `movePrograms: true` を送ると、そのトラックのいまある演目も同じ中継サーバへ移す（配信中の演目は残す）。応答に `moved`（移した数）・`kept`（残した演目の題名）・`warnings`（移した先の同時配信の目安。演目の中継サーバを変えたときと同じ形。[07](07_media_servers.md) §3.1）。2026-12-06。[16](16_server_compose.md) §5） | 1 |
-| `POST`・`PATCH`・`DELETE /api/t/{tenant}/e/{event}/programs[/{id}]` | `event.manage` | 演目（PATCH でトラックの移動・中継サーバの変更も。`presenterEdit`: true・false・null（大会に従う）で発表者の編集の上書き。04 §4.6） | 1 |
-| `POST /api/t/{tenant}/e/{event}/programs/media-server` | `event.manage` | 中継サーバのまとめて付け替え（配信中は除外して結果を返す） | 2 |
+| `POST`・`PATCH`・`DELETE /api/t/{tenant}/e/{event}/tracks[/{id}]`・`PUT …/tracks/order` | `event.manage` | トラック（PATCH の `viewerVideo`: true・false・null（大会に従う）で一般参加者への映像の公開の上書き。PATCH の応答の `track` に、上書きの値 `viewerVideoSetting`（無ければ null）と実効の値 `viewerVideo` を入れる。[07](07_media_servers.md) §17。PATCH で `defaultMediaServerId` を送ると、そのトラックの演目も必ず同じ中継サーバへ移る（配信中の演目も。配信は切れる）。応答に `moved`（移した数）・`cut`（配信中だった演目の題名）・`warnings`（移した先の同時配信の目安。[07](07_media_servers.md) §16）。2026-12-09 から（前は `movePrograms: true` を付けたときだけ・配信中は残した）。[07](07_media_servers.md) §4） | 1 |
+| `POST`・`PATCH`・`DELETE /api/t/{tenant}/e/{event}/programs[/{id}]` | `event.manage` | 演目（PATCH でトラックの移動も。中継サーバは選べない＝いつもトラックの中継サーバ。`mediaServerId` を渡すと 400。応答の `program.mediaServerId` は読むだけ。[07](07_media_servers.md) §4。`presenterEdit`: true・false・null（大会に従う）で発表者の編集の上書き。04 §4.6） | 1 |
+| `POST /api/t/{tenant}/e/{event}/programs/media-server` | `event.manage` | （作らない。2026-12-09。演目はトラックの中継サーバに付いていくので、トラックの中継サーバを変えれば足りる。[07](07_media_servers.md) §4） | — |
 | `GET /api/t/{tenant}/e/{event}/member-search?q=` | `tenant.member_lookup` | 発表者・スタッフの候補（ニックネーム・一部を伏せたメール）。応答 `{members: [{userId, nickname, email}], more}`。**`q` が空なら有効なメンバーの全員**（一覧から選ぶ画面のため。2026-12-02。[09](09_portal_pwa.md) §7.10）。探し方はニックネームの一部か、メールアドレスの完全一致（前方一致では探さない。伏せたメールを復元させないため）。ニックネームの順で最大 300 件、続きがあれば `more: true`（画面は、打った文字で探させる） | 1 |
 | `POST`・`DELETE /api/t/{tenant}/e/{event}/programs/{id}/presenters[/{userId}]` | `event.manage` | 発表者の指名・解除 | 1 |
 | `GET /api/t/{tenant}/e/{event}/programs/{id}/own` | `program.present` | 発表ページ用: 題名・説明と、いま発表者として編集できるか（`editable`。設定が「できる」で、`program.edit_own` を持つ）。[04](04_roles_permissions.md) §4.6 | 1（2026-11-30） |
@@ -152,13 +152,15 @@
 
 | メソッド・パス | 権限 | 内容 |
 |---|---|---|
-| `POST /api/livekit/publish-token {programId}` | `program.publish` | `{url, token, room, publishAudio, streamQuality, fallbackUrl?}`（演目の中継サーバ。`streamQuality` は大会 → テナントの設定で、発表ページが画質を決める）。第 2 段階は同時配信数の上限も判定 |
+| `POST /api/livekit/publish-token {programId}` | `program.publish` | `{url, token, room, publishAudio, streamQuality, composed, fallbackUrl?}`（演目の中継サーバ。`streamQuality` は大会 → テナントの設定で、発表ページが画質を決める。`composed` はサーバ合成のトラックか。合成のときだけ送出コーデックを選べる。09 §2.10）。第 2 段階は同時配信数の上限も判定 |
 | `POST /api/livekit/publish-stopped {programId}` | `program.publish` | 発表者が自分で配信を止めた（「配信停止」・ブラウザの「共有を停止」）ことの知らせ（2026-12-07。[09](09_portal_pwa.md) §7.17）。発表ページが、切る前に送る。応答 `{ok: true}`。LT は、その演目に「発表者が止めた」の印を付ける（メモリの中だけ。その演目の部屋で次に映像の送出が始まったら消える。LT を起動し直すと消える）。印は、演目の表現の `stopped` と `live:status` の `stopped` で画面へ、サーバ合成の仕事の `scene.program.stopped` で合成プログラムへ伝わる |
 | `POST /api/livekit/view-token {programId}` または `{trackId}` | `event.view`／割り当てたキオスク（W8） | 視聴 `{programId, url, token, room, sourceId, sourceKind}`。演目の実効ソース（画面共有か NanoKVM か）を解決し、そのサーバの URL を返す。`{trackId}` はオンエアの演目（待機なら `{programId: null}`）。画面は `url` と `room` で映像の切替（ダブルバッファ）を見分ける。トラックの一般参加者への映像の公開が OFF なら、運営（`event.operate`）とキオスク以外は `403 VIDEO_CLOSED`（[07](07_media_servers.md) §17） |
 | `POST /api/livekit/preview-token {programId, kind?}` または `{deviceId, trackId}` | `event.operate` | 1 ソースのプレビュー `{url, token, room, sourceId, sourceKind}`（30 分）。`{programId}` は演目の実効ソース（オーバーレイ編集）、`{programId, kind: "screen"}` は入力ソースによらず演目の画面共有の部屋（会場コントロールの行の「プレビュー」。v1 と同じ。2026-12-01）、NanoKVM はトラックの大会に括り付けたものだけ。`kind` が `"screen"` 以外・`deviceId` と一緒なら `400 VALIDATION_ERROR` |
 | `POST /api/livekit/multiview-token {trackId}` | `event.operate` | 一括プレビュー（需要を延長。既定 30 秒・`PREVIEW_DEMAND_TTL_MS`）。`{ttlSec, onAirProgramId, tiles, devices, servers: [{url, room, token}]}`（中継サーバごとの接続。[07](07_media_servers.md) §15）。変換キーがどのサーバにも無ければ `503 PREVIEW_UNCONFIGURED` |
 | `POST /api/livekit/devices-status {eventId}` | `event.devices_view` | 括り付けた入力デバイス `{devices: [{id, code, kind, name, status, live}]}`（`live` は NanoKVM だけ。ほかは null。NanoKVM には、演者映像に選ばれていればそのトラックの `cameraTrackId`。2026-12-06） |
 | `POST /api/livekit/camera-token {trackId}` | `event.operate` | 演者映像の送出（ブラウザのカメラ。2026-12-06）`{url, token, room}`。部屋は `lt-cam-<トラックID>`。使わないトラック・入力が NanoKVM のトラックは `409`（[14](14_presenter_camera.md) §10.2） |
+| `POST /api/livekit/camera-stopped {trackId}` | `event.operate` | カメラ入力のウィンドウで「停止」を押した（中継サーバから切る前に）。そのトラックに「カメラを自分で止めた」の印（次に送り始めたら消える）。割込みの最後の絵を残さない。`{ok: true}`（2026-12-08。[14](14_presenter_camera.md) §7.1） |
+| `POST /api/livekit/camera-diag {trackId, …}` | `event.operate` | カメラ入力のウィンドウの送出の状態（送っている間 6 秒ごと。取り込み・符号化・描画のコマ数、処理の遅れ、隠れ扱いか。`start`・`stop`）。サーバのログ `[camdiag]` に、異常が起きた・戻った瞬間と 1 分ごとの要約を残すだけ（DB には残さない）。`{ok: true}`（2026-12-08。[14](14_presenter_camera.md) §5.1.1） |
 | `POST /api/livekit/view-token {trackId, kind: "camera"}`・`preview-token {trackId, kind: "camera"}` | `event.view`／`event.operate` | トラックの演者映像の視聴・プレビュー（2026-12-06）。視聴は、一般参加者への映像の公開が OFF なら `403 VIDEO_CLOSED`（上の視聴と同じ）。使わないトラックは `404`。一括プレビューの応答には `camera`（演者映像のタイル）が入る |
 | `POST /api/livekit/view-token {trackId, kind: "stage"}` | `event.view`／割り当てたキオスク | サーバ合成の完成映像の視聴 `{url, token, room: "lt-out-<トラックID>", composed: true}`（2026-12-06。[16](16_server_compose.md) §7.1）。一般参加者への映像の公開が OFF なら `403 VIDEO_CLOSED`（上の視聴と同じ）。そのトラックがいまサーバ合成でなければ `409 CONFLICT`（画面は端末合成として取り直す。入り直しの後の確かめにも使う） |
 
@@ -272,7 +274,7 @@
 | `GET`・`PATCH /api/t/{tenant}/admin/settings` | `iotNumbers: [number]`（このテナントの IoT 番号。発表者モニターの登録・変更の選択肢） |
 | `GET /api/t/{tenant}/admin/events` | 各大会に `programCount`（演目の数。v1 の大会の一覧の「部屋数」。2026-12-01） |
 | `GET`・`PATCH /api/t/{tenant}/e/{event}/manage` | 演目ごとに `commentCount`（表示中のコメントの数。非表示は数えない。v1 の部屋の一覧の「コメント数」。2026-12-01）と `presenterEditSetting`（発表者の編集の上書き。null＝大会に従う）。トラックごとに `viewerVideoSetting`（映像の公開の上書き。null＝大会に従う）と実効の値 `viewerVideo`。`tenantViewerVideo`・`tenantPresenterEdit`（大会の設定の「テナントに従う」の今の値。[07](07_media_servers.md) §17・[04](04_roles_permissions.md) §4.6）。`mediaServers: [{id, name, status, isDefault, planned, maxLivePrograms, over}]`（このテナントで使える中継サーバと、この大会での同時配信の見込み・目安。[07](07_media_servers.md) §16）・`guestLinks: [{id, label, expiresAt, maxUses, useCount, usable}]`（この大会のゲスト参加リンク。会場 QR の選択用。**URL・トークンは出さない**。大会管理者はゲストリンクの一覧の API を使えないため） |
-| `POST …/programs`・`PATCH …/programs/{id}` | `warnings: [{code: "MEDIA_SERVER_BUSY", mediaServerId, name, planned, max, message}]`（同時配信の目安を超えたとき。拒否はしない。PATCH は `mediaServerId`・`trackId` を渡したときだけ確かめる） |
+| `POST …/programs`・`PATCH …/programs/{id}` | `warnings: [{code: "MEDIA_SERVER_BUSY", mediaServerId, name, planned, max, message}]`（同時配信の目安を超えたとき。拒否はしない。PATCH は `trackId` を渡したときだけ確かめる） |
 
 ## 3. 画面とデータの取り方
 
@@ -354,7 +356,7 @@
 | `track:qr` | `track:{id}` | `qr:update` |
 | `track:viewer-video` | `track:{id}` | （新規。一般参加者への映像の公開の実効の値 `{trackId, viewerVideo}` が変わった。[07](07_media_servers.md) §17） |
 | `overlay:update`・`overlay:visible` | `track:{id}`（`overlay:update` は、送出元のデバイスの削除（`deviceId: null`・`hasImage: false`）・無効化・キーの再発行（`hasImage: false`）でも届く。2026-12-01） | 同名 |
-| `camera:update`・`camera:live`・`camera:pip-visible` | `track:{id}` | （新規。演者映像の状態・配信の状態・演目ごとの演者 PIP の表示。2026-12-06。[14](14_presenter_camera.md) §12） |
+| `camera:update`・`camera:live`・`camera:pip-visible` | `track:{id}` | （新規。演者映像の状態・配信の状態・演目ごとの演者 PIP の表示。2026-12-06。[14](14_presenter_camera.md) §12。`camera:live` と `camera` の `stopped` はカメラ入力で「停止」を押した印。2026-12-08。14 §7.1） |
 | `track:compose` | `track:{id}` | （新規。サーバ合成の入り切り `{trackId, active}`。トラックに追従する画面は、完成映像の部屋へ移る・端末合成へ戻る。2026-12-06。[16](16_server_compose.md) §6.3・§7.1） |
 | `live:status` | `event:{id}` | `stream:status`（`{programId, live, startedAt, stopped}`。`stopped`＝発表者が自分で配信を止めた。印が付いた・消えたときも、この知らせを送る。2026-12-07。[09](09_portal_pwa.md) §7.17） |
 | `device:dm-scale`・`device:assignment` | `device:{id}` | `device:dm-scale`・（新規。キオスクの割当変更を即時に） |

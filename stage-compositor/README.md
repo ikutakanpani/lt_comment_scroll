@@ -29,7 +29,7 @@ sudo ltcs media-server compose-key <中継サーバの名前>
 # 2) 合成サーバ側: プログラムを置く（このディレクトリを /opt/lt-stage-compositor へ。node_modules は含めない）
 sudo mkdir -p /opt/lt-stage-compositor
 sudo cp -r index.mjs src package.json /opt/lt-stage-compositor/      # package-lock.json があれば、それも
-cd /opt/lt-stage-compositor && sudo npm ci --omit=dev                 # package-lock.json が無いときは sudo npm install --omit=dev
+cd /opt/lt-stage-compositor && sudo npm ci --omit=dev                 # 依存の版は package-lock.json のとおり（動いている合成サーバと同じ版）
 
 # 3) 設定ファイル（env.example を参考に。「本番」の所だけでよい）
 sudo install -m 600 -o root -g root env.example /etc/lt-stage-compositor.env

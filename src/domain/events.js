@@ -295,11 +295,12 @@ function programInput(input, { partial }) {
     v.sortOrder = input.sortOrder;
     if (!Number.isInteger(v.sortOrder) || Math.abs(v.sortOrder) > 100000) details.sortOrder = '整数';
   }
-  for (const k of ['trackId', 'mediaServerId']) {
-    if (!has(input, k)) continue;
-    if (typeof input[k] === 'string' && UUID_RE.test(input[k])) v[k] = input[k];
-    else details[k] = 'ID';
+  if (has(input, 'trackId')) {
+    if (typeof input.trackId === 'string' && UUID_RE.test(input.trackId)) v.trackId = input.trackId;
+    else details.trackId = 'ID';
   }
+  // 演目ごとには選べない（いつもトラックの中継サーバ。07 §4）。前の版の画面・道具が送ってきたら、黙って捨てずに断る
+  if (has(input, 'mediaServerId')) details.mediaServerId = '演目ごとには選べません（トラックの中継サーバに載ります）';
   // 発表者による題名・説明の編集の上書き（null＝大会に従う。04 §4.6）
   if (has(input, 'presenterEdit')) {
     v.presenterEdit = input.presenterEdit;
@@ -312,7 +313,7 @@ function programInput(input, { partial }) {
 async function createProgram(q, { tenantId, eventId, input }) {
   const v = programInput(input, { partial: false });
   if (!v.trackId) throw errors.validation({ trackId: 'トラックを選んでください' });
-  const server = v.mediaServerId || (await serverForProgram(q, { tenantId, eventId, trackId: v.trackId }));
+  const server = await serverForProgram(q, { tenantId, eventId, trackId: v.trackId }); // いつもトラックの中継サーバ（07 §4）
   const order = (await q('SELECT COALESCE(max(sort_order), 0) + 1 AS n FROM programs WHERE track_id = $1', [v.trackId])).rows[0].n;
   try {
     return (await q(
@@ -328,31 +329,68 @@ async function createProgram(q, { tenantId, eventId, input }) {
 }
 
 /**
- * @param {{ isLive?: (programId: string) => boolean }} live 配信中か（W7 の liveState）
+ * 演目を変える。ほかのトラックへ移したら、中継サーバも移した先のトラックのものになる（07 §4）。
+ * @returns {Promise<object>} 更新した行。中継サーバが替わったときは previous_server_id（前のサーバ）を足す
  */
-async function updateProgram(q, { eventId, programId, input, isLive = () => false }) {
+async function updateProgram(q, { eventId, programId, input }) {
   const v = programInput(input, { partial: true });
   const cur = (await q('SELECT * FROM programs WHERE id = $1 AND event_id = $2 FOR UPDATE', [programId, eventId])).rows[0];
   if (!cur) throw errors.notFound();
-  if (v.mediaServerId && v.mediaServerId !== cur.media_server_id && isLive(programId)) {
-    throw new ApiError(409, 'PROGRAM_LIVE', '配信中は中継サーバを変えられません');
-  }
   const moving = v.trackId && v.trackId !== cur.track_id;
+  // 移した先のトラックの中継サーバ。決まらない（テナントの既定も無い）・この大会のトラックでない（下の UPDATE が外部キーで断る）
+  // ときは、いまのサーバのまま
+  let server = cur.media_server_id;
+  if (moving) {
+    const to = (await q(
+      `SELECT COALESCE(tr.default_media_server_id, e.default_media_server_id,
+                       (SELECT media_server_id FROM tenant_media_servers WHERE tenant_id = $1 AND is_default)) AS id
+         FROM tracks tr JOIN events e ON e.id = tr.event_id WHERE tr.id = $2 AND e.id = $3`,
+      [cur.tenant_id, v.trackId, eventId],
+    )).rows[0];
+    if (to && to.id) server = to.id;
+  }
   let order = v.sortOrder ?? cur.sort_order;
   if (moving && v.sortOrder === undefined) {
     order = (await q('SELECT COALESCE(max(sort_order), 0) + 1 AS n FROM programs WHERE track_id = $1', [v.trackId])).rows[0].n;
   }
   try {
-    return (await q(
+    const row = (await q(
       `UPDATE programs SET title = $2, description = $3, speaker_label = $4, status = $5, scheduled_at = $6, duration_min = $7,
               sort_order = $8, track_id = $9, media_server_id = $10, presenter_edit = $11 WHERE id = $1 RETURNING *`,
       [programId, v.title ?? cur.title, v.description ?? cur.description, v.speakerLabel ?? cur.speaker_label, v.status ?? cur.status,
         'scheduledAt' in v ? v.scheduledAt : cur.scheduled_at, 'durationMin' in v ? v.durationMin : cur.duration_min, order,
-        v.trackId ?? cur.track_id, v.mediaServerId ?? cur.media_server_id, 'presenterEdit' in v ? v.presenterEdit : cur.presenter_edit],
+        v.trackId ?? cur.track_id, server, 'presenterEdit' in v ? v.presenterEdit : cur.presenter_edit],
     )).rows[0];
+    if (row.media_server_id !== cur.media_server_id) row.previous_server_id = cur.media_server_id;
+    return row;
   } catch (e) {
     return mapPgError(e, PROGRAM_MESSAGES);
   }
+}
+
+/**
+ * 演目の中継サーバを、トラックの中継サーバ（トラックの既定 → 大会の既定 → テナントの既定）にそろえる（07 §4）。
+ * トラック・大会・テナントの既定を変えた後に呼ぶ。トラックの中継サーバが決まらない（テナントの既定も無い）演目は、そのまま。
+ * @param {{trackId?: string, eventId?: string, tenantId?: string}} scope そろえる範囲（どれか 1 つ）
+ * @returns {Promise<object[]>} 移した演目の行（previous_server_id＝前のサーバ。トラック・並びの順）
+ */
+async function alignProgramServers(q, scope) {
+  const [col, id] = scope.trackId ? ['p.track_id', scope.trackId] : scope.eventId ? ['p.event_id', scope.eventId] : ['p.tenant_id', scope.tenantId];
+  if (!id) throw new Error('alignProgramServers: 範囲がありません');
+  const r = await q(
+    `WITH want AS (
+       SELECT p.id, p.media_server_id AS prev,
+              COALESCE(tr.default_media_server_id, e.default_media_server_id,
+                       (SELECT media_server_id FROM tenant_media_servers WHERE tenant_id = p.tenant_id AND is_default)) AS server
+         FROM programs p JOIN tracks tr ON tr.id = p.track_id JOIN events e ON e.id = p.event_id
+        WHERE ${col} = $1
+     )
+     UPDATE programs p SET media_server_id = w.server FROM want w
+      WHERE p.id = w.id AND w.server IS NOT NULL AND p.media_server_id <> w.server
+      RETURNING p.*, w.prev AS previous_server_id`,
+    [id],
+  );
+  return r.rows.sort((a, b) => (a.track_id < b.track_id ? -1 : a.track_id > b.track_id ? 1 : a.sort_order - b.sort_order));
 }
 
 /**
@@ -542,7 +580,7 @@ async function eventDetail(q, eventId, { manage = false, live = NO_LIVE } = {}) 
 module.exports = {
   createEvent, updateEvent, setEventStatus, deleteEvent, setQrLink,
   createTrack, updateTrack, deleteTrack, reorderTracks,
-  createProgram, updateProgram, updateOwnProgram, deleteProgram,
+  createProgram, updateProgram, updateOwnProgram, deleteProgram, alignProgramServers,
   listEvents, visibleCommentCounts, eventDetail, publicEvent, programView, trackView, liveOf, pickServerForTrack, randomSlug,
   effectiveViewerVideo, viewerVideoOfTracks, effectivePresenterEdit, presenterEditOf,
   MAX_TRACKS, RESERVED_EVENT_SLUGS,

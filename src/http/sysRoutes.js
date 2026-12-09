@@ -10,6 +10,8 @@ const { asyncHandler, errors, ApiError } = require('./errors');
 const { withSystem, UUID_RE } = require('../db/context');
 const { record, actors } = require('../services/audit');
 const tenants = require('../domain/tenants');
+const events = require('../domain/events');
+const { createProgramMoves } = require('./programMoves');
 const media = require('../services/mediaServers');
 const { revokeUserSessions } = require('../auth/sessions');
 const { issueFromAdmin } = require('../auth/recovery');
@@ -139,7 +141,7 @@ function sysRoutes(deps) {
       || list.filter((s) => s.isDefault).length > 1 || new Set(list.map((s) => s.id)).size !== list.length) {
       throw errors.validation({ servers: '[{id, isDefault}]（既定は 1 つまで・重複なし）' });
     }
-    await tx(req, async (q, c) => {
+    const movedRows = await tx(req, async (q, c) => {
       await tenantRow(q, id);
       const ids = list.map((s) => s.id);
       try {
@@ -161,9 +163,13 @@ function sysRoutes(deps) {
           throw e;
         }
       }
-      await c.audit('media_server.assign', { tenantId: id, targetType: 'tenant', targetId: id, details: { servers: list } });
+      // 既定を変えた: テナントの既定に従っているトラックの演目も、一緒に移る（07 §4）
+      const movedRows = await events.alignProgramServers(q, { tenantId: id });
+      await c.audit('media_server.assign', { tenantId: id, targetType: 'tenant', targetId: id, details: { servers: list, ...(movedRows.length ? { movedPrograms: movedRows.length } : {}) } });
+      return movedRows;
     });
-    res.json({ ok: true });
+    const mv = createProgramMoves(deps).after(movedRows, { tenantId: id });
+    res.json({ ok: true, ...(mv.moved ? { moved: mv.moved, cut: mv.cut } : {}) });
   }));
 
   // テナントが使える IoT 番号（置き換え。1 つの番号は 1 テナントだけ）

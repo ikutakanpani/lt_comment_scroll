@@ -119,14 +119,110 @@ test('Webhook: 署名を確かめて配信状態へ（live:status・大会の情
   assert.equal(isLive(pid), false);
 });
 
-test('配信中の演目は中継サーバを変えられない（PROGRAM_LIVE）。止まれば変えられる', async () => {
+test('演目の中継サーバは、いつもトラックの中継サーバ。配信中でも一緒に移り、前のサーバから発表者を外す（配信が切れる。07 §4）', async () => {
   const pid = ev.programId;
+  const T = `/api/t/demo/e/lt1/tracks/${ev.trackId}`;
+  const serversOf = async () => (await env.su.query('SELECT media_server_id FROM programs WHERE track_id = $1 ORDER BY sort_order', [ev.trackId])).rows.map((x) => x.media_server_id);
+  // 演目ごとには選べない（前の版の画面が送ってきても、黙って捨てずに断る）
+  const no = await admin.client.patch(`/api/t/demo/e/lt1/programs/${pid}`, { mediaServerId: vm2 });
+  assert.deepEqual([no.status, err(no)], [400, 'VALIDATION_ERROR']);
+  assert.deepEqual(await serversOf(), [env.mediaServerId, env.mediaServerId]);
+
+  // 配信中（VM1 で）に、トラックの中継サーバを VM2 へ: 演目は 2 つとも移り、配信中だった演目の発表者を VM1 の部屋から外す
   await postWebhook(env, published(`lt-${pid}`, `lt-present-${pid}`, 'TR_L'));
-  const r = await admin.client.patch(`/api/t/demo/e/lt1/programs/${pid}`, { mediaServerId: vm2 });
-  assert.deepEqual([r.status, err(r)], [409, 'PROGRAM_LIVE']);
-  await postWebhook(env, unpublished(`lt-${pid}`, `lt-present-${pid}`, 'TR_L'));
-  assert.equal((await admin.client.patch(`/api/t/demo/e/lt1/programs/${pid}`, { mediaServerId: vm2 })).status, 200);
-  assert.equal((await admin.client.patch(`/api/t/demo/e/lt1/programs/${pid}`, { mediaServerId: env.mediaServerId })).status, 200);
+  assert.equal(isLive(pid), true);
+  lk1.state.removed.length = 0;
+  lk2.state.removed.length = 0;
+  const told = [];
+  const onUpdate = (p) => told.push(p.id);
+  sock.on('program:update', onUpdate);
+  try {
+    const r = await admin.client.patch(T, { defaultMediaServerId: vm2 });
+    assert.equal(r.status, 200);
+    assert.deepEqual([r.body.moved, r.body.cut], [2, ['一番目']]);
+    assert.deepEqual(await serversOf(), [vm2, vm2]);
+    await env.media.moveCutsSettled();
+    assert.deepEqual(lk1.state.removed, [[`lt-${pid}`, `lt-present-${pid}`]], '前のサーバ（VM1）の部屋から発表者を外す');
+    assert.deepEqual(lk2.state.removed, []);
+    for (let i = 0; i < 100 && told.length < 2; i += 1) await sleep(20);
+    assert.deepEqual([...told].sort(), [pid, p2].sort(), '移した演目ごとに program:update');
+    // 同じサーバをもう一度: 移す演目は無い
+    const again = await admin.client.patch(T, { defaultMediaServerId: vm2 });
+    assert.deepEqual([again.body.moved, again.body.cut], [0, []]);
+
+    // 前のサーバから「止まった」と届く → 配信中でなくなる。戻すときは、配信中でないので外す依頼は出さない
+    await postWebhook(env, unpublished(`lt-${pid}`, `lt-present-${pid}`, 'TR_L'));
+    assert.equal(isLive(pid), false);
+    const back = await admin.client.patch(T, { defaultMediaServerId: null });
+    assert.deepEqual([back.status, back.body.moved, back.body.cut], [200, 2, []]);
+    assert.deepEqual(await serversOf(), [env.mediaServerId, env.mediaServerId], 'テナントの既定（VM1）へ戻る');
+    await env.media.moveCutsSettled();
+    assert.equal(lk1.state.removed.length, 1);
+    assert.deepEqual(lk2.state.removed, []);
+  } finally {
+    sock.off('program:update', onUpdate);
+  }
+  const acts = (await env.su.query("SELECT details FROM audit_logs WHERE action = 'track.move_programs' AND target_id = $1 ORDER BY id", [ev.trackId])).rows;
+  assert.deepEqual(acts.map((a) => [a.details.mediaServerId, a.details.moved]), [[vm2, 2], [env.mediaServerId, 2]]);
+});
+
+test('大会の既定・テナントの既定を変えると、既定に従っているトラックの演目も一緒に移る。自分の中継サーバを決めたトラックは動かない（07 §4）', async () => {
+  const pid = ev.programId;
+  const E = '/api/t/demo/e/lt1';
+  const serverOf = async (id) => (await one('SELECT media_server_id FROM programs WHERE id = $1', [id])).media_server_id;
+  // 自分の中継サーバを決めたトラック（VM1）と、その演目
+  const fixed = (await admin.client.post(`${E}/tracks`, { name: '固定' })).body.track;
+  assert.equal((await admin.client.patch(`${E}/tracks/${fixed.id}`, { defaultMediaServerId: env.mediaServerId })).status, 200);
+  const pf = (await admin.client.post(`${E}/programs`, { trackId: fixed.id, title: '固定の演目' })).body.program;
+  assert.equal(pf.mediaServerId, env.mediaServerId);
+  // 演目を作るときにも、演目ごとの指定は断る
+  assert.equal((await admin.client.post(`${E}/programs`, { trackId: fixed.id, title: 'x', mediaServerId: vm2 })).status, 400);
+  try {
+    // 大会の既定を VM2 に: 既定に従っているトラック（メイン）の演目だけ移る
+    const man = await admin.client.patch(`${E}/manage`, { defaultMediaServerId: vm2 });
+    assert.deepEqual([man.status, man.body.moved, man.body.cut], [200, 2, []]);
+    assert.deepEqual([await serverOf(pid), await serverOf(p2), await serverOf(pf.id)], [vm2, vm2, env.mediaServerId]);
+    // ほかのトラックへ移した演目は、移した先のトラックの中継サーバへ移る（配信中なら、前のサーバから発表者を外す）
+    await postWebhook(env, published(`lt-${pf.id}`, `lt-present-${pf.id}`, 'TR_F'));
+    lk1.state.removed.length = 0;
+    const mv = await admin.client.patch(`${E}/programs/${pf.id}`, { trackId: ev.trackId });
+    assert.deepEqual([mv.status, mv.body.program.mediaServerId, mv.body.cut], [200, vm2, true]);
+    await env.media.moveCutsSettled();
+    assert.deepEqual(lk1.state.removed, [[`lt-${pf.id}`, `lt-present-${pf.id}`]]);
+    await postWebhook(env, unpublished(`lt-${pf.id}`, `lt-present-${pf.id}`, 'TR_F'));
+    const mv2 = await admin.client.patch(`${E}/programs/${pf.id}`, { trackId: fixed.id });
+    assert.deepEqual([mv2.body.program.mediaServerId, 'cut' in mv2.body], [env.mediaServerId, false]);
+    // 大会の既定を外す → テナントの既定（VM1）に従う
+    const off = await admin.client.patch(`${E}/manage`, { defaultMediaServerId: null });
+    assert.equal(off.body.moved, 2);
+    assert.deepEqual([await serverOf(pid), await serverOf(p2)], [env.mediaServerId, env.mediaServerId]);
+    // テナントの既定を VM2 に（テナント管理の「設定」）: 既定に従っているトラックの演目が移る
+    const set = await admin.client.patch('/api/t/demo/admin/settings', { defaultMediaServerId: vm2 });
+    assert.deepEqual([set.status, set.body.moved, set.body.cut], [200, 2, []]);
+    assert.deepEqual([await serverOf(pid), await serverOf(p2), await serverOf(pf.id)], [vm2, vm2, env.mediaServerId]);
+    // サーバ管理の「テナントへの許可」で既定を変えても同じ（VM1 を既定に戻す → 2 件が戻る。配信中なら前のサーバから外す）
+    const sys = await newUser(env, authnFactory, { tenantId: tA, email: 'sys@example.com', nickname: 'サーバ管理者' });
+    await env.su.query('UPDATE users SET is_server_admin = true WHERE id = $1', [sys.userId]);
+    await postWebhook(env, published(`lt-${pid}`, `lt-present-${pid}`, 'TR_S'), { apiKey: 'key-vm2', secret: SECRET2 });
+    lk2.state.removed.length = 0;
+    const put = await sys.client.put(`/api/sys/tenants/${tA}/media-servers`, { servers: [{ id: env.mediaServerId, isDefault: true }, { id: vm2 }] });
+    assert.deepEqual([put.status, put.body.moved, put.body.cut], [200, 2, ['一番目']]);
+    await env.media.moveCutsSettled();
+    assert.deepEqual(lk2.state.removed, [[`lt-${pid}`, `lt-present-${pid}`]]);
+    await postWebhook(env, unpublished(`lt-${pid}`, `lt-present-${pid}`, 'TR_S'), { apiKey: 'key-vm2', secret: SECRET2 });
+    assert.deepEqual([await serverOf(pid), await serverOf(p2), await serverOf(pf.id)], [env.mediaServerId, env.mediaServerId, env.mediaServerId]);
+    // 既定を変えていなければ、何も移らない（応答に moved を付けない）
+    const same = await sys.client.put(`/api/sys/tenants/${tA}/media-servers`, { servers: [{ id: env.mediaServerId, isDefault: true }, { id: vm2 }] });
+    assert.deepEqual([same.status, 'moved' in same.body], [200, false]);
+  } finally {
+    // 後の試験のために戻す（テナントの既定は VM1・「固定」のトラックと演目は消す）
+    const back = await admin.client.patch('/api/t/demo/admin/settings', { defaultMediaServerId: env.mediaServerId });
+    assert.equal(back.status, 200);
+    await admin.client.patch(`${E}/manage`, { defaultMediaServerId: null });
+    await admin.client.delete(`${E}/programs/${pf.id}`);
+    await admin.client.delete(`${E}/tracks/${fixed.id}`);
+  }
+  assert.deepEqual([await serverOf(pid), await serverOf(p2)], [env.mediaServerId, env.mediaServerId]);
 });
 
 test('照合: 起動の照合で配信中に戻る（サーバごと）・取りこぼした停止を直す。一括プレビューの部屋・音声だけ・規則外は数えない', async () => {

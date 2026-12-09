@@ -78,10 +78,10 @@ export function createController(deps) {
     return {
       memo: state.memos[room.id] || '',   // 運用メモ（キーの上端に小さい文字で 1 行）
       label: room.title,
-      sub: room.status === 'open' ? (room.live ? '● LIVE' : '受付中') : '終了',
+      sub: room.status === 'open' ? (sourceLive(room) ? '● LIVE' : '受付中') : '終了',
       bg: room.status === 'open' ? CLR.roomOpen : CLR.roomClosed,
       border: isActive ? CLR.active : null,
-      dot: room.live ? CLR.live : null,
+      dot: sourceLive(room) ? CLR.live : null,
     };
   }
   function pipKeySpec(col) {
@@ -154,7 +154,7 @@ export function createController(deps) {
     const clock = `${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;
     // カメラ割込み中は、会場の画面が演者のカメラ（左上に出す。演目の投影の状態より優先）
     const cut = camCutOn() && !!state.camera.cut;
-    const stateText = cut ? '◆ カメラ割込み' : (r ? (r.live ? '● 投影中' : '□ 投影停止') : '待機中');
+    const stateText = cut ? '◆ カメラ割込み' : (r ? (sourceLive(r) ? '● 投影中' : '□ 投影停止') : '待機中');
     const msg = now() < state.msgUntil ? state.msg : '';
     const flash = state.dialFlash && now() < state.dialFlash.until ? { index: state.dialFlash.index, text: state.dialFlash.text } : null;
     const memo = !msg && r ? (state.memos[r.id] || '') : '';   // 投影中の演目の運用メモ（演目名の右に薄い色で）
@@ -169,12 +169,25 @@ export function createController(deps) {
     }
     try {
       surface.fillStrip && surface.fillStrip({
-        title: msg || (r ? r.title : '待機中'), memo, state: stateText, live: !!(r && r.live), cut, clock, dials, dialBg, flash,
+        title: msg || (r ? r.title : '待機中'), memo, state: stateText, live: !!(r && sourceLive(r)), cut, clock, dials, dialBg, flash,
       });
     } catch (e) { /* 任意 */ }
   }
 
   function activeRoom() { return state.rooms.find((x) => x.id === state.activeRoomId) || null; }
+  // 演目の実効ソースが配信中か（画面共有なら発表者の配信、NanoKVM ならその機器の配信。発表者モニターの「投影中」と同じ。08 §15）。
+  // 演目の live は演目の部屋（画面共有）だけの状態なので、NanoKVM の演目では、括り付けた機器の一覧の live を見る（2026-12-08。
+  // 前は演目の live だけを見ていて、NanoKVM が投影中でも「投影停止」と出ていた）
+  function sourceLive(room) {
+    if (room.sourceKind !== 'device') return !!room.live;
+    const d = state.devices.find((x) => x.id === room.sourceDeviceId);
+    return !!(d && d.live);
+  }
+  /** 括り付けた機器の一覧を受け取る（会場コントロールが 5 秒ごとに取り直した NanoKVM の配信状態） */
+  function setDevices(devices) {
+    state.devices = devices || [];
+    render();
+  }
   function deviceLabel(id) { const d = state.devices.find((x) => x.id === id); return d ? (d.name || d.code) : ''; }
   // 入力ソースに選べる NanoKVM（演者映像に選ばれているものは外す。用途を分ける。14 §5.2）
   const sourceKvm = (d) => d.kind === 'nanokvm' && !d.cameraTrackId;
@@ -387,7 +400,7 @@ export function createController(deps) {
     } catch (e) { /* 一時的な失敗は無視 */ }
   }
   async function refreshDevices() {
-    // ソースの切替に要るのは括り付けた NanoKVM の一覧だけ（配信中かどうかは演目の live が持つ）
+    // ソースの切替と、NanoKVM の演目の「投影中」（機器の live。sourceLive）に使う
     try {
       const { devices } = await api.get(`${ctx.apiBase}/devices`);
       state.devices = devices || [];
@@ -492,5 +505,5 @@ export function createController(deps) {
   }
 
   // テスト用に内部も公開する
-  return { start, stop, render, state, specFor, onKeyDown, onRotate, onEncoderDown, refreshRooms, refreshDevices, _: { topComments } };
+  return { start, stop, render, state, specFor, onKeyDown, onRotate, onEncoderDown, refreshRooms, refreshDevices, setDevices, _: { topComments } };
 }

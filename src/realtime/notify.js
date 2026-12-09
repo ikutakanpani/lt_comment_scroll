@@ -59,9 +59,9 @@ function createNotify(bus) {
     camera(view) {
       send(bus, rooms.track(view.trackId), 'camera:update', view);
     },
-    /** 演者映像の配信の状態だけが変わった（映像が届き始めた・止まった） */
-    cameraLive(trackId, live) {
-      send(bus, rooms.track(trackId), 'camera:live', { trackId, live: !!live });
+    /** 演者映像の配信の状態だけが変わった（映像が届き始めた・止まった）。stopped: カメラ入力を自分で止めた（14 §7.1） */
+    cameraLive(trackId, live, stopped = false) {
+      send(bus, rooms.track(trackId), 'camera:live', { trackId, live: !!live, stopped: !!stopped });
     },
   };
 }

@@ -91,7 +91,7 @@ test('publish-token: 発表者・大会管理者に演目の中継サーバの�
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.deepEqual({ ...r.body, token: undefined }, {
     url: 'wss://webrtc.example.test', token: undefined, room: `lt-${ev.programId}`, roomId: ev.programId,
-    publishAudio: false, streamQuality: 'standard',
+    publishAudio: false, streamQuality: 'standard', composed: false,
   });
   const c = verify(r.body.token);
   assert.equal(c.iss, 'key-vm1');
@@ -120,6 +120,20 @@ test('publish-token: 発表者・大会管理者に演目の中継サーバの�
   assert.equal((await env.client().post('/api/livekit/publish-token', { programId: ev.programId })).status, 401);
   // 画面向けの API は CSRF の対象（X-LTCS・Origin が無ければ断る）
   assert.equal((await presenter.client.post('/api/livekit/publish-token', { programId: ev.programId }, { csrf: false })).status, 403);
+});
+
+test('publish-token の composed: 合成のトラックかどうか（合成のときだけ、発表ページで送出コーデックを選べる。09 §2.10）', async () => {
+  // 合成キーの無い中継サーバ: 合成でない
+  assert.equal((await presenter.client.post('/api/livekit/publish-token', { programId: ev.programId })).body.composed, false);
+  // 合成キーを発行すると、そのトラックは合成になる
+  await env.su.query('UPDATE media_servers SET compose_key_hash = $1 WHERE id = $2', [crypto.randomBytes(32), env.mediaServerId]);
+  await env.media.reload();
+  try {
+    assert.equal((await presenter.client.post('/api/livekit/publish-token', { programId: ev.programId })).body.composed, true);
+  } finally {
+    await env.su.query('UPDATE media_servers SET compose_key_hash = NULL WHERE id = $1', [env.mediaServerId]);
+    await env.media.reload();
+  }
 });
 
 test('view-token: 実効ソース（画面共有 → 演目のサーバ、NanoKVM → ホームのサーバ）。トラック指定はオンエア、待機は programId: null', async () => {

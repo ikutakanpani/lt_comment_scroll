@@ -49,6 +49,11 @@
         <span class="switch-track"><span class="switch-thumb"></span></span>
         <span class="switch-label">互換モード<span class="switch-sub">WebRTC を使わない・10fps</span></span>
       </label>
+      <!-- 送出コーデック（サーバ合成のトラックのときだけ出す。09 §2.10）。端末に覚える -->
+      <label id="p-codec-wrap" class="field inline hidden">
+        <span>送出コーデック</span>
+        <select id="p-codec-sel" aria-label="送出コーデック"></select>
+      </label>
       <span id="p-stat" class="muted"></span>
     </div>
     <p id="p-codec" class="muted hidden" role="status"></p>

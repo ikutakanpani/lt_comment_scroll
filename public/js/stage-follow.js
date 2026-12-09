@@ -203,7 +203,7 @@ export function followStage(ctx, h = {}, { socket: given = null, joinProgram = t
     s.on('overlay:update', (x) => { if (x && x.trackId === state.trackId) call('onOverlay', x); });
     s.on('overlay:visible', (x) => { if (x && x.programId === state.programId) call('onOverlayVisible', !!x.visible); });
     s.on('camera:update', (x) => { if (x && x.trackId === state.trackId) call('onCamera', x); });
-    s.on('camera:live', (x) => { if (x && x.trackId === state.trackId) call('onCameraLive', !!x.live); });
+    s.on('camera:live', (x) => { if (x && x.trackId === state.trackId) call('onCameraLive', !!x.live, !!x.stopped); });
     s.on('camera:pip-visible', (x) => { if (x && x.programId === state.programId) call('onCameraPipVisible', !!x.visible); });
     // サーバ合成の入り切り（16 §7.1。入室の値は onTrack の track.compose）
     s.on('track:compose', (x) => {

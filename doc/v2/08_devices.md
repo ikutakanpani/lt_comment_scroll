@@ -1,7 +1,7 @@
 # v2 デバイス管理
 
 - status: approved
-- updated: 2026-12-06（第 7 版: NanoKVM を演者映像の入力にも使える（§3。用途を分ける。[14](14_presenter_camera.md) §5.2）、発表者モニターの「カメラ中」の帯（§10）。第 6 版（2026-12-01）: セキュリティの点検（[../03_security/security_audit.md](../03_security/security_audit.md) §13.1.4）で直したことを反映 — キーの再発行・無効化・削除がすでに出したものにも効く（§6・§14）、デバイスのセッションの期限が開いている画面にも効く（§7）、NanoKVM のトークンのキーの世代（§8）、PIP の画像の消し方・合計の上限・送出元の状態（§9・§10）。同じ日の確かめで直したこと: NanoKVM を外せたかを応答に載せる `kicked` と 1 分ごとの照合での後始末（§6）、PIP の受け取りがデバイスの行をロックしない（§9 の 4.）。第 5 版（同日）: 実装とその後の決定に合わせて整えた — キオスクが見える範囲は割り当てられたトラックとその演目（§7 の 4.・§14）、キオスクで人の操作が要る場面（§7 の 7.）、オーバーレイの送信の確かめ（§9）。第 4 版（2026-11-29）: W8 の実装（§14・§15）を反映）
+- updated: 2026-12-08（第 8 版: Stream Deck の細長液晶と会場コントロールの「投影中・LIVE」も実効ソースで決める（§15））。2026-12-06（第 7 版: NanoKVM を演者映像の入力にも使える（§3。用途を分ける。[14](14_presenter_camera.md) §5.2）、発表者モニターの「カメラ中」の帯（§10）。第 6 版（2026-12-01）: セキュリティの点検（[../03_security/security_audit.md](../03_security/security_audit.md) §13.1.4）で直したことを反映 — キーの再発行・無効化・削除がすでに出したものにも効く（§6・§14）、デバイスのセッションの期限が開いている画面にも効く（§7）、NanoKVM のトークンのキーの世代（§8）、PIP の画像の消し方・合計の上限・送出元の状態（§9・§10）。同じ日の確かめで直したこと: NanoKVM を外せたかを応答に載せる `kicked` と 1 分ごとの照合での後始末（§6）、PIP の受け取りがデバイスの行をロックしない（§9 の 4.）。第 5 版（同日）: 実装とその後の決定に合わせて整えた — キオスクが見える範囲は割り当てられたトラックとその演目（§7 の 4.・§14）、キオスクで人の操作が要る場面（§7 の 7.）、オーバーレイの送信の確かめ（§9）。第 4 版（2026-11-29）: W8 の実装（§14・§15）を反映）
 - related: [01_requirements.md](01_requirements.md) V2-FR-11、[05_database.md](05_database.md)（`devices`・`device_event_bindings`・`device_output_assignments`）、[07_media_servers.md](07_media_servers.md)、v1 の [../02_design/presenter_lcd_spec.md](../02_design/presenter_lcd_spec.md)・[../02_design/overlay_push_spec.md](../02_design/overlay_push_spec.md)・[../02_design/broadcast_platform/lt-raspi-kiosk-spec.md](../02_design/broadcast_platform/lt-raspi-kiosk-spec.md)
 
 ## 1. 種別
@@ -194,6 +194,7 @@ v1 と同じ起動 URL（`https://{host}/kiosk#k=<キー>`）で動く。ラズ�
 - `src/services/presenterLcd.js`（本体側）が、割り当てた液晶ごとに映す内容を決め、描画プロセス `src/lcd/worker.js`（v1 のまま。画面の合成と IoT サーバへの送信）へ渡す。描画プロセスの見張り・起動し直し・止め方・状態の報告は v1 と同じ。起動は `src/server.js`（液晶はテナントをまたいで集めるので ltcs_system で読む。`IOT_SCREEN_TOKEN` が無ければ何もしない）。
 - **映す演目**: トラック追従はトラックのオンエアの演目、演目固定はその演目。演目が無ければ「待機中」（大会の題名）。
 - **投影中・投影停止**: 演目の**実効ソース**が配信中か（画面共有なら発表者の配信、NanoKVM ならその機器の配信。v1 と同じ）。
+  - Stream Deck の細長液晶（「● 投影中／□ 投影停止」）・演目のキーの「● LIVE」と、会場コントロールの演目の行の「● LIVE」も同じ決まり（2026-12-08。利用者の報告「NanoKVM が投影中でも『投影停止』と出る」で直した。前は演目の部屋＝画面共有の配信だけを見ていた。NanoKVM は別の部屋 `lt-dev-<code>` に送るため）。NanoKVM の配信状態は、会場コントロールが 5 秒ごとに取り直す括り付けた機器の一覧（`live`）から取り、Stream Deck にも渡す（`public/js/control.js`・`public/js/deck-controller.js` の `sourceLive`）。
 - **PIP の画像**: トラックの送出元（オーバーレイ送出のデバイス）の画像を、演目の PIP の表示が ON のときに重ねる。描画プロセスへの画像の鍵は、v1 の大会の ID の代わりにデバイスの ID を使う（描画プロセスは中身を問わない）。
 - **作り直すきっかけ**: bus の `stage.changed`（オンエア・入力ソース・PIP）・`event.changed`（演目の変更・割当）・`event.deleted`・`device.changed`・`tenant.suspended`、配信中の変化、PIP の画像の変化と、1 秒ごと（取りこぼしの備え。v1 と同じ間隔）。
 - 管理画面（台帳の一覧・大会のデバイス）の液晶の状態 `lcd` は v1 の `lcdStatus` と同じ形（`disabled`・`unbound`・`pending`・`error`・描画プロセスの報告）。

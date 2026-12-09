@@ -205,7 +205,9 @@ export function createMixer({
   const programStopped = () => !!(scene && scene.program && scene.program.stopped === true);
   // 割込みで出す演者映像の内容（どのカメラか）。形の違う画面の状態でも投げない（compose の中で使う）
   const camSourceKey = (c) => { const s = (c && c.source) || {}; return `${s.kind || ''}:${s.deviceId || ''}`; };
-  const cutKept = () => !!keep.cut.raw && keep.cut.key === camSourceKey(scene.camera);
+  // カメラ入力を自分で止めた（2026-12-08。LT の scene.camera.stopped。14 §7.1）: 割込みの最後の絵を残さず、演目の映像に戻す
+  const camStopped = () => !!(scene && scene.camera && scene.camera.stopped === true);
+  const cutKept = () => !!keep.cut.raw && keep.cut.key === camSourceKey(scene.camera) && !camStopped();
   function rememberMain(raw) {
     if (programStopped() || main.shownKey === null) { keep.main.raw = null; return; }
     keep.main.raw = raw;
@@ -595,9 +597,9 @@ export function createMixer({
     const cf = camFrame();
     const cutWant = cutOn();
     // 覚えている絵のうち、内容が変わったものを捨てる（09 §7.17）: 演目・入力ソースが入れ替わった・発表者が止めた／
-    // 割込みを解除した・割込みのカメラが替わった
+    // 割込みを解除した・割込みのカメラが替わった・カメラ入力を自分で止めた（演者映像が外れてから。14 §7.1）
     if (keep.main.raw && (keep.main.key !== main.shownKey || programStopped())) keep.main.raw = null;
-    if (keep.cut.raw && (!cutWant || keep.cut.key !== camSourceKey(scene.camera))) keep.cut.raw = null;
+    if (keep.cut.raw && (!cutWant || keep.cut.key !== camSourceKey(scene.camera) || (camStopped() && !cf))) keep.cut.raw = null;
     // 割込みで演者映像を出す: 届いている、または、出していたのが途切れた（最後の絵を出す）
     const cutNow = cutWant && (!!cf || !!keep.cut.raw);
     if (cutNow !== cam.cutShown) {

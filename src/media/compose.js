@@ -192,6 +192,7 @@ function createCompose({ sq, registry, liveState, live, bus = null, log = consol
           // 配信中かどうか（live）は版に入れない（合成プログラムは届く映像そのもので判断する。入り切りのたびに版が変わらないように）
           camera: camera && camera.enabled ? {
             pipEnabled: camera.pipEnabled, cutEnabled: camera.cutEnabled, cut: camera.cut, source: camera.source, pip: camera.pip, crop: camera.crop,
+            stopped: !!camera.stopped, // カメラ入力を自分で止めた: 割込みの最後の絵を残さない（14 §7.1）
           } : null,
           overlay: await overlayOf(t),
         },
@@ -289,7 +290,8 @@ function createCompose({ sq, registry, liveState, live, bus = null, log = consol
   let offLive = null;
   let offProgram = null;
   // 演目の配信の状態の知らせ（「発表者が止めた」の印が付いた・消えたときも届く。media/index.js）: 仕事の stopped を確かめ直す
-  const onProgram = (c) => { if (c && c.programId) refreshSoon(); };
+  // 演者映像の配信の状態の知らせ（「カメラ入力を自分で止めた」の印。14 §7.1）も同じ: 画面の状態の camera.stopped を確かめ直す
+  const onProgram = (c) => { if (c && (c.programId || c.cameraTrackId)) refreshSoon(); };
   let offRegistry = null;
 
   // ---- 合成キーが変わった（発行し直した・消した）とき、前の合成プログラムを部屋から外す ----
@@ -475,11 +477,7 @@ function createCompose({ sq, registry, liveState, live, bus = null, log = consol
 
   // ---- 禁止する設定（§5）。断るときは 409 ----
   const guard = {
-    /** 演目の中継サーバ（変える・ほかのトラックへ移す）。trackId は変えた後のトラック、serverId は変えた後のサーバ */
-    async programServer(q, { trackId, serverId }) {
-      const server = await serverOfTrack(q, trackId);
-      if (server && serverId && serverId !== server.id) throw conflict(`サーバ合成のトラックの演目は、トラックの中継サーバ（${server.name}）に載せます`);
-    },
+    // （演目の中継サーバの確かめは無くした。演目は、いつもトラックの中継サーバに載る。07 §4。2026-12-09）
     /** NanoKVM を、演目の入力ソース・演者映像に選ぶ */
     async deviceSource(q, { trackId, deviceId }) {
       if (!deviceId) return;

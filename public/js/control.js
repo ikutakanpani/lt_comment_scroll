@@ -83,6 +83,14 @@ async function toggleQr() {
   renderQr();
 }
 
+// 演目の実効ソースが配信中か（画面共有なら発表者の配信、NanoKVM ならその機器の配信。発表者モニターの「投影中」と同じ。08 §15）。
+// 演目の live は演目の部屋（画面共有）だけの状態。NanoKVM の演目は、5 秒ごとに取り直す機器の一覧の live を見る（2026-12-08）
+function sourceLive(p) {
+  if (p.sourceKind !== 'device') return !!p.live;
+  const d = state.devices.find((x) => x.id === p.sourceDeviceId);
+  return !!(d && d.live);
+}
+
 function sourceSelect(p) {
   // 演者映像に選ばれている NanoKVM は、演目の入力ソースに出さない（用途を分ける。14 §5.2）
   const nanokvms = state.devices.filter((d) => d.kind === 'nanokvm' && !d.cameraTrackId);
@@ -159,7 +167,7 @@ function programRow(p, index) {
   // 状態の class は visible / off（"hidden" は共通の .hidden{display:none} と衝突するので使わない）。配信中なら LIVE を下に
   const statusCell = el('td', { class: 'ctl-state' }, [
     el('span', { class: `pill ${p.status === 'open' ? 'visible' : 'off'}`, text: p.status === 'open' ? '受付中' : '終了' }),
-    p.live ? el('span', { class: 'live-badge on', text: '● LIVE' }) : null,
+    sourceLive(p) ? el('span', { class: 'live-badge on', text: '● LIVE' }) : null,
   ]);
   const sel = sourceSelect(p);
   // PIP の文字もボタンの中に（「PIP 表示中」「PIP 非表示」。「：」は入れない。2026-12-01 利用者の指示）
@@ -480,7 +488,8 @@ async function refreshDevices({ force = false } = {}) {
     renderDevices();
     renderOverlay();
     renderCamera();
-    renderPrograms(); // ソースの select の LIVE 表記を更新
+    renderPrograms(); // ソースの select の LIVE 表記・NanoKVM の演目の LIVE を更新
+    if (deck.controller) deck.controller.setDevices(devices); // Stream Deck の「投影中」も（NanoKVM の演目）
   } catch (e) {
     // 権限・一時的な失敗は致命的でないので黙って無視（状況欄は前のまま）
   }

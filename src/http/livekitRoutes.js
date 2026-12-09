@@ -7,6 +7,8 @@
 //     POST view-token      {programId} | {trackId}    event.view        演目の実効ソース（画面共有か NanoKVM か）の部屋
 //                          {trackId, kind: 'camera'}  event.view        トラックの演者映像（ブラウザのカメラか NanoKVM か。14 §10.2）
 //     POST camera-token    {trackId}                  event.operate     演者映像の送出（ブラウザのカメラ。トラックの中継サーバ）
+//     POST camera-stopped  {trackId}                  event.operate     カメラ入力で「停止」を押した（切る前に。最後の絵を残さない。14 §7.1）
+//     POST camera-diag     {trackId, …}               event.operate     カメラ入力の送出の状態（6 秒ごと。ログに残すだけ。14 §5.1.1）
 //     POST preview-token   {programId, kind?} | {deviceId, trackId}  event.operate  1 ソースのプレビュー（短い期限）。
 //                          kind: 'screen' は演目の画面共有の部屋（実効ソースによらない。会場コントロールの行の「プレビュー」）
 //                          {trackId, kind: 'camera'} はトラックの演者映像
@@ -25,6 +27,7 @@ const { settingsOf, STREAM_QUALITIES } = require('../domain/tenants');
 const { viewerVideoOfTracks } = require('../domain/events');
 const tokens = require('../media/tokens');
 const rooms = require('../media/rooms');
+const { createCameraDiag } = require('../media/cameraDiag');
 
 /**
  * @param {{ pools: {app: import('pg').Pool}, authz: object, media: ReturnType<import('../media').createMedia>,
@@ -58,6 +61,12 @@ function livekitRoutes(deps) {
     // 画質: 大会 → テナント → 既定（standard）
     const es = got.s ? got.s.es || {} : {};
     const streamQuality = STREAM_QUALITIES.includes(es.streamQuality) ? es.streamQuality : settingsOf(got.s ? got.s.ts || {} : {}).streamQuality;
+    // サーバ合成のトラックか（16 §4）。合成のときだけ、送る側のコーデックを選べる（中継サーバが H.264 に作り直すので、
+    // 復号できない端末の心配が要らない）。合成でないときは H.264 に固定する（会場のキオスクが受ける。09 §2.10）
+    let composed = false;
+    if (media.compose) {
+      try { composed = (await inTenant(req, (q) => media.compose.status(q, req.resource.track.id))).server; } catch (e) { composed = false; }
+    }
     res.json({
       url: server.wsUrl,
       token: tokens.publishToken(server, programId, got.p.title),
@@ -65,6 +74,7 @@ function livekitRoutes(deps) {
       roomId: programId,
       publishAudio: media.publishAudio,
       streamQuality,
+      composed,
       ...(server.fallbackUrl ? { fallbackUrl: server.fallbackUrl } : {}),
     });
   }));
@@ -91,6 +101,32 @@ function livekitRoutes(deps) {
       token: tokens.cameraToken(server, track.id, `camera ${track.name}`),
       room: source.room,
     });
+  }));
+
+  // カメラ入力で「停止」を押した（2026-12-08。14 §7.1）。ウィンドウが中継サーバから切る前に知らせる（発表ページの publish-stopped と同じ）。
+  // 割込み中でも、画面と合成プログラムは演者映像の最後の絵を残さず、演目の映像に戻す。次に送り始めたら印は消える
+  router.post('/camera-stopped', perm('event.operate', byTrack), asyncHandler(async (req, res) => {
+    media.markCameraStopped(req.resource.track.id);
+    res.json({ ok: true });
+  }));
+
+  // カメラ入力の送出の状態（14 §5.1.1）。ウィンドウが送っている間 6 秒ごとに来る。異常が起きた・戻った瞬間と 1 分ごとの要約を
+  // ログに残すだけ（DB には残さない）。ログの見出し（大会 ／ トラック）は、トラックごとに 1 回だけ引いて覚える
+  const camDiag = createCameraDiag({ log });
+  const camLabels = new Map();
+  router.post('/camera-diag', perm('event.operate', byTrack), asyncHandler(async (req, res) => {
+    const trackId = req.resource.track.id;
+    let label = camLabels.get(trackId);
+    if (!label) {
+      const r = await inTenant(req, (q) => q('SELECT t.name, e.title FROM tracks t JOIN events e ON e.id = t.event_id WHERE t.id = $1', [trackId]));
+      const row = r.rows[0];
+      label = row ? `${row.title} ／ ${row.name}` : trackId;
+      if (camLabels.size > 500) camLabels.clear();
+      camLabels.set(trackId, label);
+    }
+    if (body(req).stop === true) camDiag.stopped(trackId, label);
+    else camDiag.report(trackId, label, body(req));
+    res.json({ ok: true });
   }));
 
   // ===== 視聴（演目、またはトラックのオンエア。kind: 'camera' はトラックの演者映像）=====

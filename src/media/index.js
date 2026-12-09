@@ -107,7 +107,8 @@ function createMedia({ pools, cipher, bus, log = console, opts = {} }) {
     }
     // 演者映像（ブラウザのカメラ。部屋の名前にトラックの ID が入っている。14 §10.3）
     if (c.kind === 'camera') {
-      tell({ cameraTrackId: c.trackId, live: c.live, startedAt: c.startedAt });
+      if (c.live) stoppedCameras.delete(c.trackId); // また送り始めた: 「自分で止めた」の印を消す
+      tellCamera(c.trackId);
       return;
     }
     if (c.kind === 'compose') return; // 完成映像（サーバ合成）。compose.js が直接見る（16 §6.3）
@@ -135,12 +136,29 @@ function createMedia({ pools, cipher, bus, log = console, opts = {} }) {
     stoppedPrograms.add(programId);
     return tellProgram(programId);
   }
+  // ---- 「カメラ入力を自分で止めた」の印（2026-12-08。14 §7.1）----
+  //   演目の「発表者が止めた」と同じ考え方。カメラ入力のウィンドウで「停止」を押したことを、切る前に知らせてくる
+  //   （POST /api/livekit/camera-stopped）。カメラ割込み中に演者映像が途切れても、画面と合成プログラムは最後の絵を残す
+  //   （異常の扱い）が、この印のあるトラックは残さず、演目の映像に戻す。メモリの中だけ。次に送り始めたら消す。
+  const stoppedCameras = new Set();
+  function tellCamera(trackId) {
+    const s = liveState.cameraStatus(trackId);
+    tell({ cameraTrackId: trackId, live: s.live, startedAt: s.startedAt, stopped: stoppedCameras.has(trackId) });
+  }
+  /** 「カメラ入力を自分で止めた」の印を付けて知らせる（演者映像の配信の状態の知らせと同じ） */
+  function markCameraStopped(trackId) {
+    if (stoppedCameras.has(trackId)) return;
+    if (stoppedCameras.size >= 10000) stoppedCameras.clear();
+    stoppedCameras.add(trackId);
+    tellCamera(trackId);
+  }
   const live = Object.freeze({
     /** {live, startedAt, stopped}。stopped は「発表者が止めた」の印 */
     statusOf: (programId) => ({ ...liveState.statusOf(programId), stopped: stoppedPrograms.has(programId) }),
     isProgramLive: (programId) => liveState.isProgramLive(programId),
     deviceStatus: (code) => liveState.deviceStatus(code),
-    cameraStatus: (trackId) => liveState.cameraStatus(trackId),
+    /** {live, startedAt, stopped}。stopped は「カメラ入力を自分で止めた」の印 */
+    cameraStatus: (trackId) => ({ ...liveState.cameraStatus(trackId), stopped: stoppedCameras.has(trackId) }),
     onChange(fn) {
       liveListeners.add(fn);
       return () => liveListeners.delete(fn);
@@ -186,6 +204,7 @@ function createMedia({ pools, cipher, bus, log = console, opts = {} }) {
     if (ev.event === 'track_published' && isVideo(ev.track)) {
       const parsed = rooms.parseRoom(ev.room && ev.room.name);
       if (parsed && parsed.kind === 'program' && stoppedPrograms.delete(parsed.programId)) tellProgram(parsed.programId);
+      if (parsed && parsed.kind === 'camera' && stoppedCameras.delete(parsed.trackId)) tellCamera(parsed.trackId);
     }
     // 中継サーバへの応答は待たせない（外すのは別の依頼。失敗は記録だけ）
     const check = checkDeviceJoin(server, ev)
@@ -223,6 +242,7 @@ function createMedia({ pools, cipher, bus, log = console, opts = {} }) {
   }
 
   const joinChecks = new Set(); // 進行中の入室の確かめ
+  const moveCuts = new Set(); // 進行中の「中継サーバが替わった演目の発表者を、前のサーバから外す」
 
   /**
    * NanoKVM の部屋（lt-dev-<code>）に、送出の identity で居る参加者を確かめる（入室の知らせ・1 分ごとの照合から）。
@@ -373,6 +393,7 @@ function createMedia({ pools, cipher, bus, log = console, opts = {} }) {
     demand,
     live,
     markStopped,
+    markCameraStopped,
     compose,
     publishAudio,
     usableServer,
@@ -397,6 +418,30 @@ function createMedia({ pools, cipher, bus, log = console, opts = {} }) {
       const s = registry.get(serverId);
       if (!s || !s.ready) throw new Error('中継サーバが台帳に無いか、API Secret を復号できません');
       return removeParticipant(s, room, identity);
+    },
+    /**
+     * 演目の中継サーバが替わった（07 §4）: 前のサーバで配信中なら、発表者を前の部屋から外す（配信は切れる。発表ページで
+     * 始め直すと、新しいサーバにつながる）。外す依頼は待たない（中継サーバが応答しなくても、設定の操作を待たせない）。
+     * 届かなかったら記録だけ（落ちているサーバなら、配信はすでに切れている）。
+     * @returns {boolean} 前のサーバで配信中だったか（＝配信が切れるか）
+     */
+    programMoved(programId, previousServerId) {
+      const room = rooms.programRoom(programId);
+      if (!previousServerId || !liveState.isRoomLive(previousServerId, room)) return false;
+      const s = registry.get(previousServerId);
+      const cut = s && s.ready
+        ? removeParticipant(s, room, rooms.presentIdentity(programId))
+        : Promise.reject(new Error('中継サーバが台帳に無いか、API Secret を復号できません'));
+      const p = cut.then(
+        (removed) => { if (removed) log.info(`[live] 演目 ${programId} の中継サーバが替わったので、前のサーバ（${s.name}）から発表者を外しました`); },
+        (e) => log.warn(`[live] 演目 ${programId} の中継サーバが替わりましたが、前のサーバから発表者を外せませんでした（${e && e.message}）`),
+      ).finally(() => moveCuts.delete(p));
+      moveCuts.add(p);
+      return true;
+    },
+    /** 進行中の「前のサーバから発表者を外す」が終わるのを待つ（試験） */
+    moveCutsSettled: async () => {
+      while (moveCuts.size) await Promise.all([...moveCuts]);
     },
     /** 台帳を読み、照合を始め、台帳の変更の知らせを受ける */
     async start() {

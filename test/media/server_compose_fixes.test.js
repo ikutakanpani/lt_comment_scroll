@@ -65,8 +65,8 @@ test.before(async () => {
   t4 = await addMediaServer(env, { name: 'T4', wsUrl: 'wss://t4.example.test', apiUrl: lk.url, apiKey: T4.apiKey, tenantId: tA });
   await env.su.query('UPDATE media_servers SET compose_key_hash = $2 WHERE id = $1', [t4, crypto.createHash('sha256').update(KEY).digest()]);
   await env.media.reload();
-  assert.equal((await admin.client.patch(`${E}/tracks/${ev.trackId}`, { defaultMediaServerId: t4, cameraPip: true })).status, 200);
-  assert.equal((await admin.client.patch(`${E}/programs/${ev.programId}`, { mediaServerId: t4 })).status, 200);
+  // トラックの中継サーバを変えると、演目も一緒に移る（07 §4）
+  assert.equal((await admin.client.patch(`${E}/tracks/${ev.trackId}`, { defaultMediaServerId: t4, cameraPip: true })).body.moved, 1);
   op = await socketOf(env, admin.client, sockets);
   viewer = await socketOf(env, member.client, sockets);
   await ask(op, 'track:set-on-air', { trackId: ev.trackId, programId: ev.programId });
@@ -121,8 +121,7 @@ test('相手が応答の前に居なくなった問い合わせは、待ちを�
 test('終わった大会（archived）の合成トラックで使われているだけの NanoKVM は、ホームを変えられる（開催前・開催中の大会は、今までどおり断る）', async () => {
   const old = await seedEvent(env, tA, { slug: 'old', title: '前の大会' });
   const E2 = '/api/t/demo/e/old';
-  assert.equal((await admin.client.patch(`${E2}/tracks/${old.trackId}`, { defaultMediaServerId: t4 })).status, 200);
-  assert.equal((await admin.client.patch(`${E2}/programs/${old.programId}`, { mediaServerId: t4 })).status, 200);
+  assert.equal((await admin.client.patch(`${E2}/tracks/${old.trackId}`, { defaultMediaServerId: t4 })).body.moved, 1);
   const kvm = (await admin.client.post(A, { kind: 'nanokvm', name: '前の大会の KVM', mediaServerId: t4 })).body.device;
   assert.equal((await admin.client.put(`${A}/${kvm.id}/events/${old.eventId}`)).status, 201);
   const s = await ask(op, 'program:set-source', { programId: old.programId, kind: 'device', deviceId: kvm.id });
@@ -187,18 +186,18 @@ test('確かめ直し: 積んだがまだ始まっていないものがあれば
   await c;
 });
 
-test('トラックの演目をまとめて移す（movePrograms）ときも、移した先の同時配信の目安の警告を返す（07 §3.1）', async () => {
+test('トラックの中継サーバを変えて演目が移ったときも、移した先の同時配信の目安の警告を返す（07 §4・§16）', async () => {
   await env.su.query('UPDATE media_servers SET max_live_programs = 1 WHERE id = $1', [t4]);
   await env.media.reload();
   const tr = (await admin.client.post(`${E}/tracks`, { name: 'サブ', slug: 'sub' })).body.track;
   assert.equal((await admin.client.patch(`${E}/tracks/${tr.id}`, { defaultMediaServerId: env.mediaServerId })).status, 200);
   assert.equal((await admin.client.post(`${E}/programs`, { trackId: tr.id, title: '一番手' })).status, 201);
-  const r = await admin.client.patch(`${E}/tracks/${tr.id}`, { defaultMediaServerId: t4, movePrograms: true });
+  const r = await admin.client.patch(`${E}/tracks/${tr.id}`, { defaultMediaServerId: t4 });
   assert.equal(r.status, 200);
   assert.equal(r.body.moved, 1);
   assert.deepEqual(r.body.warnings.map((w) => [w.code, w.mediaServerId, w.planned, w.max]), [['MEDIA_SERVER_BUSY', t4, 2, 1]]);
   // 移すものが無ければ、警告も無い
-  const again = await admin.client.patch(`${E}/tracks/${tr.id}`, { defaultMediaServerId: t4, movePrograms: true });
+  const again = await admin.client.patch(`${E}/tracks/${tr.id}`, { defaultMediaServerId: t4 });
   assert.deepEqual([again.body.moved, again.body.warnings], [0, []]);
 });
 

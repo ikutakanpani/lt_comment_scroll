@@ -14,6 +14,7 @@ const { TENANT_SLUG_RE } = require('../authz/resolve');
 const media = require('../services/mediaServers');
 const { purge } = require('../services/purge');
 const tenants = require('../domain/tenants');
+const events = require('../domain/events');
 const v1migration = require('./migrateV1');
 const {
   UsageError, parse, parseDuration, parsePositiveInt, table, fmtTime, findUser, SELECT_USER, USER_COLUMNS,
@@ -366,10 +367,13 @@ C['media-server allow'] = async (ctx, args) => {
     const t = await tenantBySlug(q, values.tenant, { forUpdate: true });
     const s = await serverByRef(q, positionals[0]);
     await media.allowMediaServer(q, { tenantId: t.id, mediaServerId: s.id, isDefault: !!values.default });
-    await record(q, { tenantId: t.id, actor: ctx.actor, action: 'media_server.allow', targetType: 'media_server', targetId: s.id, details: { name: s.name, isDefault: !!values.default } });
-    return { t, s };
+    // 既定を変えた: テナントの既定に従っているトラックの演目も、一緒に移る（07 §4。配信中の発表者は外さない＝別のプロセスのため）
+    const moved = values.default ? (await events.alignProgramServers(q, { tenantId: t.id })).length : 0;
+    await record(q, { tenantId: t.id, actor: ctx.actor, action: 'media_server.allow', targetType: 'media_server', targetId: s.id, details: { name: s.name, isDefault: !!values.default, ...(moved ? { movedPrograms: moved } : {}) } });
+    return { t, s, moved };
   });
   ctx.out(`テナント ${out.t.slug} が ${out.s.name} を使えるようにしました${values.default ? '（既定）' : ''}`);
+  if (out.moved) ctx.out(`テナントの既定に従っているトラックの演目 ${out.moved} 件を ${out.s.name} へ移しました`);
   return 0;
 };
 
